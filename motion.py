@@ -1,4 +1,4 @@
-"""Mochime 2.0 — continuous pose controller and transparent Qt renderer."""
+"""Mochime 4.2 — continuous pose controller and transparent Qt renderer."""
 from math import sin, cos, exp, pi
 from random import Random
 from PyQt5.QtCore import Qt, QPointF, QRectF
@@ -40,8 +40,27 @@ def pulse(x):
     return sin(pi*x)**2 if 0 < x < 1 else 0.
 
 
+POSES.update(peek=(.72,0,-6,3,10,0,.45,3,0,0),
+             sulk=(.55,.55,0,-10,10,0,.95,-4,1,0),
+             wave=(0,1,9,10,15,3,.6,6,0,0))
+DURATION.update(peek=1.45,sulk=4.8,wave=2.3)
+MOODS.update(peek="睁眼偷看",sulk="闹别扭",wave="挥爪打招呼")
+
+
+POSES.update(airborne=(1.16,1.16,0,6,11,15,.56,-3,.35,0),wash=(0,.26,-5,7,10,1,.72,6,0,0),
+             stretch=(0,0,9,9,13,15,.5,0,0,0),
+             lookdown=(1.07,1.07,0,3,7,5,.38,-5,.5,0),
+             pounce=(1.13,1.13,0,9,14,13,.65,2,0,0),
+             starwish=(0,0,12,10,16,8,.78,-3,0,0))
+DURATION.update(wash=3.2,stretch=2.6,lookdown=2.45,pounce=1.1,starwish=3.8)
+MOODS.update(wash="洗洗脸",stretch="伸懒腰",lookdown="探头看看",pounce="扑一下",starwish="接住星星")
+
+
 class Motion:
     def __init__(self, seed=None):
+        self.air = self.walk = self.stride = 0
+        self.toy = self.perched = False
+        self.outfit = "星星发夹"
         self.rng = Random(seed)
         self.time = self.age = self.phase = self.blink = 0.
         self.action = None
@@ -54,6 +73,7 @@ class Motion:
         self.idle_until = 0.
         self.next_mood = 7.
         self.idle_mood = "idle"
+        self.turn = self.nap = self.paw = 0.
 
     def play(self, name):
         if name == "jump" and self.action == "jump" and self.age < .88:
@@ -72,23 +92,38 @@ class Motion:
         if self.action and self.age >= DURATION[self.action]:
             self.action = None
         if t >= self.next_mood:
-            self.idle_mood = self.rng.choice(("curious", "wink", "sleep", "shy"))
+            self.idle_mood = self.rng.choice(("curious", "wink", "shy"))
             self.idle_until = t + DURATION[self.idle_mood]
             self.next_mood = t + self.rng.uniform(9, 16)
         idle = self.idle_mood if t < self.idle_until and not reduced else "idle"
         self.mode = task or self.action or idle
         target = POSES[self.mode]
+        sulk = self.mode=="sulk" and not reduced
+        if sulk:
+            a = self.age
+            self.turn = max(0,min(1,(a-.48)/.54,(4.24-a)/.64))
+            if a>3.6:
+                target = POSES["peek" if a<4.3 else "shy"]
+        else:
+            self.turn = 0.
+        rest = self.mode in ("sleep","peek") and not reduced
+        self.nap = mix(self.nap,float(rest),1-exp(-dt*5))
+        self.paw = pulse(self.age/2.3) if self.mode=="wave" and not reduced else 0.
         k = 1 - exp(-dt*15)
         self.pose = tuple(mix(a,b,k) for a,b in zip(self.pose,target))
         if t >= self.next_look:
             self.look = (self.rng.uniform(-6,6), self.rng.uniform(-3,4))
             self.next_look = t + self.rng.uniform(1.6, 3.6)
         gx, gy = gaze if gaze is not None else self.look
-        if self.mode == "think":
+        if self.mode=="lookdown" and not reduced:
+            gx,gy=13*sin(3*t),22*pulse(self.age/2.45)
+        elif self.mode=="starwish":
+            gx,gy=0,-9
+        elif self.mode == "think":
             gx, gy = 10*sin(t*3), -10
         elif self.mode == "shy":
             gx, gy = -6, 9
-        elif self.mode == "sleep" or reduced:
+        elif self.mode in ("sleep","peek") or reduced:
             gx, gy = 0, 0
         self.x = mix(self.x, gx, 1-exp(-dt*10))
         self.y = mix(self.y, gy, 1-exp(-dt*10))
@@ -98,7 +133,10 @@ class Motion:
             self.next_blink = t + self.rng.uniform(2.3, 5.8)
         # Anticipation, ballistic flight, landing and a smaller rebound.
         a = self.age
-        if self.mode == "jump" and not reduced:
+        if self.mode=="pounce" and not reduced:
+            self.lift=19*pulse((a-.15)/.5)
+            self.squeeze=.07*pulse(a/.16)+.07*pulse((a-.65)/.25)
+        elif self.mode == "jump" and not reduced:
             u = max(0., min(1., (a-.16)/.54))
             self.lift = 32*4*u*(1-u) + 5*pulse((a-.80)/.22)
             self.squeeze = .13*pulse(a/.16) - .035*pulse(u) + .14*pulse((a-.70)/.16)
@@ -223,6 +261,7 @@ def cat(p, m, colors, grad, wave, reduced):
     # A curled tail behind the body. Keep its silhouette inside the canvas.
     p.save()
     p.translate(72,55)
+    if m.turn>=.5: p.setOpacity(0)
     p.rotate(0 if reduced else 9*sin(m.time*3)+m.lean)
     tail = QPainterPath(QPointF(0,8))
     tail.cubicTo(34,27,75,-7,49,-33)
@@ -246,7 +285,8 @@ def cat(p, m, colors, grad, wave, reduced):
         inner=QPainterPath(QPointF(-23,-26))
         inner.quadTo(3,-56,10,-54)
         inner.quadTo(16,-50,16,-10)
-        p.fillPath(inner,QColor("#ff9eb8"))
+        if m.turn<.5:
+            p.fillPath(inner,QColor("#ff9eb8"))
         p.restore()
     body = QPainterPath()
     body.moveTo(0,-92)
@@ -267,6 +307,25 @@ def cat(p, m, colors, grad, wave, reduced):
     fur.setColorAt(1,QColor("#e9e2ff"))
     p.fillPath(body,fur)
     p.restore()
+    if m.turn>=.5:
+        for i in (-1,0,1):
+            oval(p,i*21,-68,7,17-abs(i)*4,"#d8cff9")
+        p.save()
+        p.translate(0,82)
+        p.rotate(12*sin(m.time*7))
+        curl=QPainterPath(QPointF(0,0))
+        curl.cubicTo(-80,-5,-76,-91,-29,-72)
+        curl.cubicTo(-6,-62,-26,-39,-36,-48)
+        stroke(p,curl,edge,30)
+        stroke(p,curl,light,21)
+        oval(p,-36,-48,10,10,"#fffaff")
+        p.restore()
+        if 2.65<m.age<3.48:
+            x=83
+            oval(p,x,-7,10,14,edge)
+            oval(p,x+3,-12,3,4,"white")
+            oval(p,x-10,14,12,5,"#ffa7bf")
+        return
     # Forehead markings and whiskers.
     for i in (-1,0,1):
         oval(p,i*15,-78,5,10 if i==0 else 7,"#dbd4fb")
@@ -276,6 +335,21 @@ def cat(p, m, colors, grad, wave, reduced):
             p.drawLine(QPointF(side*88,12+i*11),QPointF(side*111,7+i*22))
         p.save()
         lift = 0 if reduced else m.pose[-1]*(10+7*sin(m.time*8+side))
+        if not reduced and m.mode=="wash" and side==-1:
+            lift=83*pulse(m.age/3.2)**.35+11*sin(m.age*11)*pulse(m.age/3.2)
+        if not reduced and m.mode=="stretch":
+            p.translate(side*24*pulse(m.age/2.6),9*pulse(m.age/2.6))
+        if m.air:
+            p.translate(side*15*m.air,-15*m.air)
+        if m.walk:
+            lift += max(0,side*sin(m.stride))*19
+            p.translate(-side*m.walk*12*cos(m.stride),0)
+        elif m.perched:
+            lift -= 10
+        if side==1 and m.paw:
+            lift += m.paw*61
+            p.translate(m.paw*(20+10*sin(m.age*13)),0)
+            p.rotate(10*m.paw*sin(m.age*13))
         p.translate(side*47,86-lift+side*wave)
         paw=QPainterPath()
         paw.addRoundedRect(QRectF(-22,-17,44,32),16,16)
@@ -286,6 +360,52 @@ def cat(p, m, colors, grad, wave, reduced):
             p.drawLine(QPointF(dx,8),QPointF(dx,13))
         p.restore()
     p.save()
+    if m.outfit=="樱桃蝴蝶结":
+        p.translate(-69,-72)
+        p.rotate(-20)
+        for sign in (-1,1):
+            p.save()
+            p.scale(sign,1)
+            loop=QPainterPath(QPointF(0,0))
+            loop.cubicTo(33,-38,42,-10,31,11)
+            loop.cubicTo(23,23,7,8,0,0)
+            p.fillPath(loop,QColor("#ff83a0"))
+            stroke(p,loop,edge,4)
+            oval(p,24,-6,5,3,"#ffd3d5")
+            p.restore()
+        oval(p,0,0,11,11,edge)
+        oval(p,0,0,7,7,"#ffe392")
+        p.restore()
+        return
+    if m.outfit=="薄荷围巾":
+        band=QPainterPath(QPointF(-76,51))
+        band.quadTo(0,82,76,51)
+        end=QPainterPath(QPointF(20,66))
+        end.quadTo(15,90,27+wave*5,102)
+        for line in (end,band):
+            stroke(p,line,edge,24)
+            stroke(p,line,"#62d6be",16)
+        oval(p,17,65,12,12,edge)
+        oval(p,17,65,8,8,"#ffd973")
+        oval(p,14,62,3,3,"white")
+        p.restore()
+        return
+    if m.outfit=="月夜小帽":
+        p.translate(-22,-83)
+        p.rotate(-10)
+        hat=QPainterPath(QPointF(-44,0))
+        hat.quadTo(-28,-73,40,-55)
+        hat.quadTo(14,-45,39,0)
+        hat.closeSubpath()
+        p.fillPath(hat,QColor("#7560b9"))
+        stroke(p,hat,edge,5)
+        oval(p,0,0,53,11,edge)
+        oval(p,0,0,48,7,"#b7a2ff")
+        oval(p,40,-55,10,10,"#ffdc80")
+        oval(p,-6,-27,13,13,"#ffe588")
+        oval(p,-1,-31,11,11,"#7560b9")
+        p.restore()
+        return
     p.translate(-72,-68)
     p.rotate(-14+wave*4)
     star = QPainterPath(QPointF(0,-22))
@@ -307,6 +427,13 @@ def draw(p, m, scheme, reduced=False, custom=None, skin="cat"):
     bounce = 0 if reduced or m.action!="happy" else 9*pulse(m.age/.38)+4*pulse((m.age-.38)/.32)
     p.save()
     p.translate(0, 2+3*wave-m.lift-bounce+96*m.squeeze)
+    if m.walk:
+        p.translate(0,-6*abs(sin(m.stride)))
+        p.rotate(3*m.walk+2*sin(m.stride))
+    if not reduced and m.mode=="stretch":
+        k=pulse(m.age/2.6)
+        p.translate(0,-10*k)
+        p.scale(1-.035*k,1+.055*k)
     p.rotate(m.lean)
     p.scale(1+.007*wave+.48*m.squeeze, 1-.012*wave-m.squeeze)
     colors = THEMES.get(scheme,THEMES["蓝粉炫彩"])
@@ -316,7 +443,31 @@ def draw(p, m, scheme, reduced=False, custom=None, skin="cat"):
     if skin == "cat":
         p.translate(-7,7)
         p.scale(.88,.88)
+        p.translate(0,4*m.nap)
+        p.scale(1-.23*sin(pi*m.turn),1)
         cat(p,m,colors,grad,wave,reduced)
+        if m.turn>=.5:
+            p.restore()
+            return
+        if m.toy:
+            p.save()
+            p.translate(129*m.walk,83-abs(sin(m.stride))*26)
+            p.rotate(m.walk*m.stride*47)
+            oval(p,0,0,23,23,"#62537f")
+            oval(p,0,0,19,19,"#ff92b8")
+            for off in (-8,0,8):
+                thread=QPainterPath(QPointF(-14,off-5))
+                thread.quadTo(0,off+8,14,off+2)
+                stroke(p,thread,"#ffe2dd",3)
+            p.restore()
+        if m.mode=="starwish" and not reduced:
+            for i in range(7):
+                u=(m.age-i*.31)/1.65
+                if 0<u<1:
+                    twinkle(p,(-1)**i*(95+28*sin(u*pi)),52-174*u,19*pulse(u)**.5,
+                            ("#ffbf47","#ff88b9","#8e84fa")[i%3])
+        p.translate(66*m.turn,8*m.nap)
+        p.scale(1-.75*m.turn,1)
         p.translate(0,4)
         if custom is None:
             face(p,m,reduced)

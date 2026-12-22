@@ -20,3 +20,8 @@ pic/
 # ---- 系统 ----
 .DS_Store
 Thumbs.db
+mochime*.json
+memory*.json
+memory*.json.tmp
+*.log
+*.exe

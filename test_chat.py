@@ -123,6 +123,13 @@ class AnimationTests(unittest.TestCase):
 
 class WindowTests(unittest.TestCase):
     def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for key, value in (("app_base", lambda: tmp.name),
+                           ("CONFIG_PATH", str(Path(tmp.name) / "mochime4.json"))):
+            obj = patch.object(pet, key, value)
+            obj.start()
+            self.addCleanup(obj.stop)
         with patch("pet.log"), patch.object(pet.QSystemTrayIcon, "show"):
             self.w = pet.PetWindow(dict(pet.DEFAULT_CONFIG))
         self.w.show()
@@ -149,11 +156,33 @@ class WindowTests(unittest.TestCase):
         self.w.toggle_visible()
         self.assertTrue(self.w.timer.isActive())
 
+    def test_rest_and_pokes(self):
+        w = self.w
+        w.last_touch -= 95
+        w._tick()
+        self.assertEqual(w.motion.mode, "sleep")
+        self.assertEqual([w.poke() for _ in range(4)], [False, False, False, True])
+        self.assertEqual(w.motion.action, "sulk")
+
+    def test_memory_opt_in(self):
+        w = self.w
+        w._on_chat("你好")
+        self.assertNotIn("你好", Path(w.journal).read_text(encoding="utf8"))
+        w._cfg["remember"] = True
+        w.remember.setChecked(True)
+        w._on_chat("记住我喜欢看星星")
+        w.notes.clear()
+        w.restore_memory()
+        self.assertEqual(w.notes, ["我喜欢看星星"])
+
     def test_draft(self):
         w = self.w
         w.chat.edit.setText("你好")
         w.chat._send()
-        self.assertEqual(w.chat.edit.text(), "你好")
+        self.assertEqual(w.chat.edit.text(), "")
+        self.assertEqual(w.llm._hist[-2]["content"], "你好")
+        self.assertTrue(w.llm._hist[-1]["content"])
+        w.chat.edit.setText("你好")
         w._cfg["api_key"] = "dummy"
         with patch.object(w.llm, "ask") as ask:
             w.chat._send()
