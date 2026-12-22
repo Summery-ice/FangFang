@@ -1,11 +1,5 @@
-# -*- coding: utf-8 -*-
-"""
-最简单测试：验证 GitHub Actions 能跑 Python 脚本
-"""
-import sys
+"""Compatibility entry point for older test commands."""
+import unittest
 
-print("Python 版本:", sys.version)
-print("工作目录:", __file__)
-print("")
-print("[OK] GitHub Actions Python 测试通过")
-sys.exit(0)
+if __name__ == "__main__":
+    unittest.main(module="test_chat")

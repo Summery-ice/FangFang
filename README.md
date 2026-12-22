@@ -11,11 +11,13 @@
 
 ## 下载 exe（免编译）
 
-到 [Releases](https://github.com/Summery-ice/FangFang/releases) 下载 `FangFang.exe`：**单文件、免安装、无控制台黑窗，双击即用。**
+正式版本发布后，到 [Releases](https://github.com/Summery-ice/FangFang/releases) 下载 `FangFang.exe`：**单文件、免安装、无控制台黑窗，双击即用。**
 
 > 每次打 `v*` tag，GitHub Actions 会自动重新构建并发布新 Release。
 
 ![方方](screenshot.png)
+
+要体验主分支的新功能，登录 GitHub，打开 [Actions](https://github.com/Summery-ice/FangFang/actions/workflows/build.yml)，选择成功的 main 构建，在 Artifacts 下载 FangFang-exe 并解压。升级前请备份旧目录中的 config.json。
 
 ## 特性
 
@@ -56,13 +58,24 @@ pyinstaller --noconfirm --onefile --windowed --name FangFang ^
 | **双击** | 跳跃 |
 | **长按（0.85s）** | 害羞（颜文字下弯眼） |
 | **左键输入回车 / 发送** | 流式 AI 回复 |
-| **右键 / 托盘** | 显示隐藏、害羞一下、尺寸、API 设置、退出 |
+| **右键 / 托盘** | 显示隐藏、害羞一下、尺寸、偏好设置、退出 |
 
 > 桌宠默认**静止不动**（无自动漫游），位置只随拖拽改变。
 
 ## 配置
 
-右键 → **API 设置**：
+右键方方或托盘图标，选择 **偏好设置**。在「外观与动作」里预览配色、流速和相对大小，点击保存生效。「聊天与连接」用于设置模型和主动聊天。
+
+- **回到主屏** 可找回留在断开显示器上的方方。
+- **复制上一条回复** 只复制最近一次成功的手动聊天回复。
+- **清空对话** 清除本次运行中的模型上下文。更换接口、密钥、模型或人设也会重置上下文。
+- **回复中** 可以继续写下一条消息。请求失败时，输入框为空则恢复原消息，已有新草稿时优先保留草稿。
+- 隐藏后暂停动画和主动聊天。已发出的请求仍会完成，隐藏期间不会弹出回复。
+
+![偏好设置预览](settings.png)
+
+### 可调选项
+
 
 - **API 地址**：OpenAI 兼容基地址，如 `https://api.deepseek.com/v1`
 - **API Key / 模型名称 / 人设提示词**

@@ -78,5 +78,65 @@ class PetTests(unittest.TestCase):
         self.assertFalse(self.results)
 
 
+
+class WindowTests(unittest.TestCase):
+    def setUp(self):
+        with patch("pet.log"), patch.object(pet.QSystemTrayIcon, "show"):
+            self.w = pet.PetWindow(dict(pet.DEFAULT_CONFIG))
+        self.w.show()
+        APP.processEvents()
+
+    def tearDown(self):
+        self.w.timer.stop()
+        self.w.chat.hide()
+        self.w.bubble.hide()
+        self.w.hide()
+        self.w.deleteLater()
+
+    def test_settings(self):
+        dialog = pet.SettingsDialog(dict(pet.DEFAULT_CONFIG))
+        dialog.size_slider.setValue(350)
+        dialog.flow.setValue(20)
+        self.assertEqual(dialog.get_cfg()["pet_size"], 350)
+        self.assertFalse(dialog.preview.pixmap().isNull())
+        dialog.animation.stop()
+
+    def test_pause_and_resume(self):
+        self.w.toggle_visible()
+        self.assertFalse(self.w.timer.isActive())
+        self.w.toggle_visible()
+        self.assertTrue(self.w.timer.isActive())
+
+    def test_draft(self):
+        w = self.w
+        w.chat.edit.setText("你好")
+        w.chat._send()
+        self.assertEqual(w.chat.edit.text(), "你好")
+        w._cfg["api_key"] = "dummy"
+        with patch.object(w.llm, "ask") as ask:
+            w.chat._send()
+            w.chat.edit.setText("下一条")
+            w.chat._send()
+            ask.assert_called_once_with("你好")
+            w._on_chunk("回复")
+            w._on_fail("失败")
+            self.assertEqual(w.chat.edit.text(), "下一条")
+            self.assertTrue(w.chat.send.isEnabled())
+            self.assertFalse(w._flush.isActive())
+
+    def test_motion(self):
+        for state in ("jump", "happy", "shy"):
+            self.w._set_state(state)
+            for _ in range(140):
+                self.w._tick()
+            self.assertEqual(self.w._state, "idle")
+        self.assertFalse(self.w.grab().isNull())
+
+    def test_offscreen(self):
+        self.w._cfg["pos"] = [-99999, -99999]
+        self.w._apply_pos()
+        self.assertIsNotNone(APP.screenAt(self.w.frameGeometry().center()))
+
+
 if __name__ == "__main__":
     unittest.main()
