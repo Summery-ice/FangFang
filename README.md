@@ -7,7 +7,7 @@
 [![Build](https://github.com/Summery-ice/FangFang/actions/workflows/build.yml/badge.svg)](https://github.com/Summery-ice/FangFang/actions)
 [![Release](https://img.shields.io/github/v/release/Summery-ice/FangFang.svg)](https://github.com/Summery-ice/FangFang/releases)
 
-纯 Python + PyQt5 绘制，无任何图片资源依赖（表情与流彩环全部**运行时矢量生成**），可打包成单文件 exe。
+使用 Python + PyQt5 绘制流彩边框，表情帧和阴影随 exe 打包。无需 API Key 也能使用动画、拖拽和外观设置。
 
 ## 下载 exe（免编译）
 
@@ -71,7 +71,7 @@ pyinstaller --noconfirm --onefile --windowed --name FangFang ^
 - **宠物大小**：100–500 px
 - **自言自语**：间隔秒数（0 = 关闭）
 
-设置自动保存到程序同目录 `config.json`（自动生成，**不入库**，重启自动加载）。
+设置自动保存到程序同目录 `config.json`（自动生成，**含明文 API Key，请勿分享或提交**，重启自动加载）。
 
 ## 目录结构
 
@@ -81,7 +81,7 @@ prep.py             素材预处理（重绘表情层/阴影/图标/预览）
 assets/faces/       各动作表情层（PNG，可热替换）
 assets/shadow.png   柔影
 assets/pet.ico      图标
-test_chat.py        聊天链路回归测试（内置 mock SSE 服务器）
+test_chat.py        离线回归测试（模拟流式回复）
 screenshot.png      README 截图
 requirements.txt    Python 依赖
 ```
@@ -99,11 +99,13 @@ python prep.py
 - 放 `sprites/<动作>/fNN.png`（整帧含边框）→ 整体替换动画
 - 或放 `sprites/faces/<动作>/fNN.png` → 仅替换表情层
 
-## 技术亮点
+## 离线测试
 
-- **流彩环**：`pet.py` 运行时矢量绘制——绕圆角正方形采样点、沿周长做色相 JSON[key-stops] 插值，配合全局 `flow` 相位得到匀速流光；且配色/速度完全参数化，可在配置面板实时切换。
-- **表情引擎**：待机表情不是图片轮播，而是**参数化插值**——眼弦/弯度、嘴弧线数值在 4 组颜文字姿势间做 smoothstep 渐变，线条"长"出来而非闪切。
-- **气泡**：回复文本用子 `QLabel` + `heightForWidth` 精确定高，杜绝文字裁剪。
+安装依赖后运行 `python -X utf8 -m unittest -v test_chat`。测试使用临时配置和模拟响应，不访问模型服务。
+
+## 聊天记录
+
+手动聊天保留最近 5 轮成功对话，退出后清空。自言自语和失败请求不会写入上下文。聊天时，消息和人设会发送给你配置的 API 服务。
 
 ## 许可
 

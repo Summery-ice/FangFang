@@ -261,6 +261,7 @@ class Bubble(QWidget):
         self._reveal = 0
         self._total_steps = 1
         self._label = QLabel(self)
+        self._label.setTextFormat(Qt.PlainText)
         self._label.setFont(self.FONT)
         self._label.setWordWrap(True)
         self._label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
@@ -542,9 +543,7 @@ class LLMBridge(QObject):
             self.failed.emit("还没有填 API Key 呢~ 右键方方 → API 设置 ⚙️")
             return
         self._busy = True
-        self._hist.append({"role": "user", "content": text})
-        self._hist = self._hist[-10:]
-        threading.Thread(target=self._work, args=(cfg,), daemon=True).start()
+        threading.Thread(target=self._work, args=(dict(cfg), False, text), daemon=True).start()
 
     def ask_self(self):
         """自言自语：不掺入对话历史，用固定小提示生成一句"""
@@ -554,11 +553,28 @@ class LLMBridge(QObject):
         if not cfg.get("api_key"):
             return
         self._busy = True
-        threading.Thread(target=self._work, args=(cfg, True), daemon=True).start()
+        threading.Thread(target=self._work, args=(dict(cfg), True), daemon=True).start()
 
-    def _work(self, cfg, self_talk=False):
+    def _work(self, cfg, self_talk=False, text=""):
+        try:
+            resp = self._stream(cfg, self_talk, text)
+            if not resp.strip():
+                raise ValueError("empty response")
+        except Exception as exc:
+            log("聊天请求失败", type(exc).__name__)
+            if not self_talk:
+                self.failed.emit("没有收到有效回复，请检查网络、模型和 API 设置后重试。")
+        else:
+            if not self_talk:
+                self._hist.extend([{"role": "user", "content": text},
+                                   {"role": "assistant", "content": resp}])
+                self._hist = self._hist[-10:]
+            self.done.emit(resp)
+        finally:
+            self._busy = False
+
+    def _stream(self, cfg, self_talk, text):
         import requests
-        resp = ""
         base = cfg["api_url"].rstrip("/")
         url = base if base.endswith("/chat/completions") else base + "/chat/completions"
         if self_talk:
@@ -571,50 +587,35 @@ class LLMBridge(QObject):
         else:
             messages = [{"role": "system",
                          "content": cfg.get("system_prompt") or DEFAULT_CONFIG["system_prompt"]}]
-            messages += self._hist
-        try:
-            r = requests.post(
-                url,
-                headers={"Authorization": "Bearer " + cfg["api_key"],
-                         "Content-Type": "application/json"},
-                json={"model": cfg["model"], "messages": messages,
-                      "stream": True, "temperature": 0.8, "max_tokens": 200},
-                stream=True, timeout=90)
-            if r.status_code != 200:
-                try:
-                    detail = r.json().get("error", {}).get("message", r.text[:120])
-                except Exception:
-                    detail = r.text[:120]
-                self.done.emit(("方方被拒绝了：%s" % detail)[:140])
-                self._busy = False
-                return
-            for line in r.iter_lines():
-                if not line:
+            messages.extend(self._hist)
+            messages.append({"role": "user", "content": text})
+        parts = []
+        with requests.post(
+            url, headers={"Authorization": "Bearer " + cfg["api_key"]},
+            json={"model": cfg["model"], "messages": messages,
+                  "stream": True, "temperature": 0.8, "max_tokens": 200},
+            stream=True, timeout=(10, 90),
+        ) as response:
+            response.raise_for_status()
+            for line in response.iter_lines(chunk_size=1):
+                if not line.startswith(b"data:"):
                     continue
-                s = line.decode("utf-8", "ignore").strip()
-                if not s.startswith("data:"):
-                    continue
-                s = s[5:].strip()
-                if s == "[DONE]":
+                data = line[5:].strip()
+                if data == b"[DONE]":
                     break
-                try:
-                    delta = json.loads(s)["choices"][0]["delta"].get("content")
-                except Exception:
-                    delta = None
-                if delta:
-                    resp += delta
+                if not data:
+                    continue
+                event = json.loads(data)
+                if "error" in event:
+                    raise ValueError("stream error")
+                choices = event.get("choices")
+                if not choices:
+                    continue
+                delta = (choices[0].get("delta") or {}).get("content")
+                if isinstance(delta, str) and delta:
+                    parts.append(delta)
                     self.chunk.emit(delta)
-        except Exception as e:
-            log("LLM错误", repr(e))
-            self._busy = False
-            if not resp:
-                if not self_talk:
-                    self.failed.emit("网络出小差了，检查一下 API 设置吧 (°ω°)")
-                return
-        self._busy = False
-        if resp and not self_talk:
-            self._hist.append({"role": "assistant", "content": resp})
-        self.done.emit(resp)
+        return "".join(parts)
 
 
 # ================================================================ 主桌宠窗口
