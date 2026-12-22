@@ -1,0 +1,46 @@
+name: Publish Mochime 2.0
+on:
+  push:
+    branches: ['release/mochime-2.0.0']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: Summery-ice/Mochime
+      TARGET: fa596fc364d85a73bcafb36910b7a8aff6331a41
+      BUILD_ID: '51040791796'
+    steps:
+      - name: Verify main build and smoke test
+        run: |
+          while true; do
+            state=$(gh run view "$BUILD_ID" --json status,conclusion,headSha --jq '[.headSha,.status,.conclusion] | join(":")')
+            case "$state" in
+              "$TARGET:completed:success") break ;;
+              "$TARGET:completed:"*) exit 1 ;;
+              "$TARGET:"*) sleep 10 ;;
+              *) exit 1 ;;
+            esac
+          done
+          gh run download "$BUILD_ID" -n Mochime-exe
+          test -s Mochime.exe
+          sha256sum Mochime.exe > SHA256SUMS.txt
+      - name: Publish
+        run: |
+          cat > notes.md <<'EOF'
+          ## 糯铃 Mochime 2.0 · 星糖猫
+          方方（FangFang）从这个版本起更名为 Mochime。下载 **Mochime.exe**，放在可写目录内双击运行，无需安装 Python。
+
+          - 星糖猫和经典镂空两套造型，六种配色。右键打开偏好设置即可预览。
+          - 眼睛、耳朵、尾巴和小爪子连续变化，支持视线跟随、悬停歪头和跳跃回弹。
+          - 聊天时显示思考、说话和委屈表情。可在设置中开启轻柔模式。
+
+          升级时请先退出 FangFang.exe，将 Mochime.exe 放在原有 config.json 旁边。原有密钥和自定义人设会保留，请勿分享配置文件。
+
+          SHA256SUMS.txt 可用于校验下载文件。
+          EOF
+          gh release create v2.0.0 Mochime.exe SHA256SUMS.txt --target "$TARGET" --title "糯铃 Mochime v2.0.0 · 星糖猫" --notes-file notes.md --latest
