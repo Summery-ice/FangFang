@@ -1,0 +1,36 @@
+name: Publish FangFang v1.1.0
+on:
+  push:
+    branches: ['release/v1.1.0']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: Summery-ice/FangFang
+      TARGET: c8885ffd3d052ccc2654879a825646950cda0b3a
+    steps:
+      - name: Verify tested commit and download Windows build
+        run: |
+          test "$(gh run view 51035922103 --json headSha,conclusion --jq '.headSha + ":" + .conclusion')" = "$TARGET:success"
+          gh run download 51035922103 -n FangFang-exe
+          test -s FangFang.exe
+          sha256sum FangFang.exe > SHA256SUMS.txt
+      - name: Publish Windows release
+        run: |
+          cat > notes.md <<'EOF'
+          ## 方方 v1.1.0
+
+          下载下方的 **FangFang.exe**，放在可写文件夹内双击运行。无需安装 Python。升级前请退出旧版并备份 config.json，配置文件含密钥，请勿分享。
+
+          - 外观与聊天设置分开，支持预览配色、流速和大小。
+          - 静态边框复用绘制结果，隐藏后暂停动画与主动聊天。
+          - 回复期间可写下一条草稿，发送失败时自动恢复原消息（已有新草稿时保留新草稿）。
+          - 右键可复制上一条回复、清空对话，或将方方移回主屏。
+
+          可使用 SHA256SUMS.txt 校验下载文件。
+          EOF
+          gh release create v1.1.0 FangFang.exe SHA256SUMS.txt --target "$TARGET" --title "方方 FangFang v1.1.0" --notes-file notes.md
