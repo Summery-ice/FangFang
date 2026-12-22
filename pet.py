@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-方方 · 镂空流彩透明桌宠
+糯铃 · 星糖猫桌宠
 - 透明置顶无边框窗口，鼠标拖拽移动
 - 单击聊天、双击跳跃、长按害羞。打包和素材说明见 README。
 """
@@ -9,7 +9,9 @@ import os
 import json
 import time
 import math
-import random
+from motion import Motion, MOODS, THEMES, draw, DURATION
+from PyQt5.QtWidgets import QCheckBox
+from PyQt5.QtGui import QCursor
 import colorsys
 import threading
 import tempfile
@@ -26,9 +28,10 @@ from PyQt5.QtWidgets import (QApplication, QWidget, QMenu, QSystemTrayIcon,
                              QLineEdit, QTextEdit, QPushButton, QSpinBox,
                              QLabel, QDialogButtonBox, QComboBox, QSlider)
 
-APP_NAME = "方方"
+APP_NAME = "糯铃 Mochime 2.0"
 CONFIG_NAME = "config.json"
-TICK_MS = 60   # 动画帧间隔(ms)
+TICK_MS = 16
+HOLD_PRESS_MS = 650
 
 
 def app_base():
@@ -48,53 +51,7 @@ def res_base():
 CONFIG_PATH = os.path.join(app_base(), CONFIG_NAME)
 LOG_PATH = os.path.join(app_base(), "pet.log")
 
-# ---- 方方矢量框参数(与 prep.py 保持同步) ----
-S = 320          # 素材画布
-H = 118          # 外框半宽
-RAD = 30         # 圆角半径
-FRAME_W = 16     # 边框粗细
-TICK_DEFAULT = 60
-
-# ---- 流彩配色方案：色相 key stop 序列 ----
-PALETTES = {
-    "蓝粉炫彩": [225, 280, 330],
-    "红蓝炫彩": [355, 300, 250],
-    "彩虹": [0, 60, 120, 180, 240, 300],
-    "青绿炫彩": [155, 195, 260],
-}
-FLOW_MAX = 3.0    # 最大流速(度/帧)
-
-# ---- 各动作逐帧 (缩放, 纵向偏移)；待机保持 1.00 静止不闪烁 ----
-ACTION_SCALES = {
-    "idle":  [(1.00, 0), (1.00, 0), (1.00, 0), (1.00, 0)],
-    "happy": [(1.08, 0), (1.14, 0), (1.08, 0), (1.12, 0)],
-    "jump":  [(0.93, -16), (0.95, -28), (1.03, -54), (1.10, -64),
-              (1.04, -46), (0.98, -18), (0.93, -5)],
-    "shy":   [(1.02, 0), (0.97, 0)],
-}
-IDLE_PERIOD = 30.0      # 待机表情周期(秒)：每 30s 平滑切换到下一个表情
-IDLE_TRANS = 3.5        # 过渡渐变时长(秒)：线条数值插值，非图片闪切
-ACTION_FRAME_DT = 150   # 动作帧间隔(ms)：动作播放放缓，便于看清
-ACTION_HOLD = {         # 动作播完后最后一帧的停留时长(ms)
-    "happy": 2000,      # 开心：蹦跳后定格微笑 2s
-    "jump": 1200,       # 跳跃：落地后停留 1.2s
-    "shy": 3500,        # 害羞：红晕表情停留 3.5s
-}
-HOLD_PRESS_MS = 850     # 长按触发害羞的按住时长(ms)
-SETTLE_MS = 350         # 动作定格结束前回到待机位的平滑时长(ms)
-BLINK_EVERY = (5500, 9500)   # 眨眼事件间隔(ms)范围
-BLINK_DUR = 500              # 眨眼事件时长(ms)
-BLINK_EYE = {"dot": 0.0, "line": 1.0, "arc": 0.0}
-
-# ---- 待机表情序列（颜文字极简系：眼=弧线，嘴=微笑弧；无眼球无色块）----
-# eye.arc>0 上弯(^)，<0 下弯(⌒)；mouth.down = 微笑弧度
-IDLE_FACE_CYCLE = [
-    ({"dot": 0.0, "line": 0.0, "arc": 0.55}, {"down": 0.85}),   # ( ＾▽＾) 温和微笑
-    ({"dot": 0.0, "line": 0.0, "arc": 0.95}, {"down": 1.15}),   # (＾▽＾) 开心
-    ({"dot": 0.0, "line": 0.0, "arc": 0.30}, {"down": 0.55}),   # (´▽`) 慵懒浅笑
-    ({"dot": 0.0, "line": 0.0, "arc": -0.60}, {"down": 1.0}),   # (⌒▽⌒) 软萌讨好
-]
-INK_PINK = QColor(250, 105, 148)
+PALETTES = THEMES
 
 
 def hue_for_stops(stops, t):
@@ -135,13 +92,14 @@ DEFAULT_CONFIG = {
     "api_url": "https://api.deepseek.com/v1",
     "api_key": "",
     "model": "deepseek-chat",
-    "system_prompt": ("你是方方，一个精致镂空的正方形小精灵，边框闪着流彩的光。"
+    "system_prompt": ("你是糯铃（Mochime），一只戴着星星发夹的桌面小猫。"
                       "性格软萌温柔，回答要简短治愈、语气软软的，控制在40字以内，可以带可爱的emoji。"),
     "pet_size": 220,
     "color_scheme": "蓝粉炫彩",
     "flow_speed": 0,      # 0-100 流动速度档位(0=静止)
     "auto_chat_sec": 0,   # 自言自语间隔（秒），0=关闭
     "pos": None,
+    "skin": "cat", "reduce_motion": False, "follow_cursor": True,
 }
 
 
@@ -164,6 +122,10 @@ def load_config():
         for key, default in cfg.items():
             if isinstance(default, str) and not isinstance(data.get(key), str):
                 data.pop(key, None)
+        # Only migrate the original built-in persona. Keep custom prompts intact.
+        if data.get("system_prompt") == ("你是方方，一个精致镂空的正方形小精灵，边框闪着流彩的光。"
+                                         "性格软萌温柔，回答要简短治愈、语气软软的，控制在40字以内，可以带可爱的emoji。"):
+            data.pop("system_prompt")
         cfg.update(data)
     except Exception as e:
         log("加载配置失败", e)
@@ -198,16 +160,6 @@ def fit(window, rect):
     area = work_area(rect)
     window.move(max(area.left(), min(rect.x(), area.right() - window.width() + 1)),
                 max(area.top(), min(rect.y(), area.bottom() - window.height() + 1)))
-
-
-def ring(painter, center, half, radius, width, stops, phase):
-    gradient = QConicalGradient(center, phase)
-    for step in range(73):
-        gradient.setColorAt(step / 72, hsv_color(hue_for_stops(stops, step / 72)))
-    painter.setPen(QPen(gradient, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    painter.setBrush(Qt.NoBrush)
-    painter.drawRoundedRect(QRectF(center.x()-half, center.y()-half, 2*half, 2*half),
-                            radius, radius)
 
 
 # ---------------------------------------------------------------- 素材加载
@@ -375,7 +327,7 @@ class ChatInput(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.edit = QLineEdit()
-        self.edit.setPlaceholderText("和方方说说话吧…（Enter 发送）")
+        self.edit.setPlaceholderText("和糯铃说说话吧…（Enter 发送）")
         self.edit.setStyleSheet(_INPUT_SS)
         self.edit.returnPressed.connect(self._send)
         self.send = send = QPushButton("发送")
@@ -427,8 +379,8 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
         self._cfg = cfg
-        self.setWindowTitle("方方  ·  偏好设置")
-        self.setMinimumWidth(520)
+        self.setWindowTitle("糯铃 Mochime 2.0  ·  偏好设置")
+        self.setMinimumWidth(622)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 18)
         root.setSpacing(14)
@@ -437,13 +389,23 @@ class SettingsDialog(QDialog):
         appearance, chat = QWidget(), QWidget()
         tabs.addTab(appearance, "外观与动作")
         tabs.addTab(chat, "聊天与连接")
-        look, f = QFormLayout(appearance), QFormLayout(chat)
+        split = QHBoxLayout(appearance)
+        split.setContentsMargins(12,14,12,14)
+        left = QVBoxLayout()
+        split.addLayout(left)
+        look, f = QFormLayout(), QFormLayout(chat)
+        split.addLayout(look,1)
         for form in (look, f):
             form.setContentsMargins(18, 20, 18, 20)
-            form.setSpacing(14)
+            form.setSpacing(12)
         self.preview = QLabel()
         self.preview.setAlignment(Qt.AlignCenter)
-        look.addRow(self.preview)
+        self.preview.setStyleSheet("background:#f1eeff;border-radius:20px")
+        left.addWidget(self.preview,1)
+        self.caption = QLabel("自然待机")
+        self.caption.setAlignment(Qt.AlignCenter)
+        self.caption.setStyleSheet("color:#6d598c;padding:5px;font-weight:bold")
+        left.addWidget(self.caption)
         self.url = QLineEdit(cfg.get("api_url", ""))
         self.url.setPlaceholderText("https://api.xxx.com/v1")
         self.key = QLineEdit(cfg.get("api_key", ""))
@@ -485,21 +447,41 @@ class SettingsDialog(QDialog):
         self.auto.setSingleStep(5)
         self.auto.setValue(int(cfg.get("auto_chat_sec", 0)))
         self.auto.setSuffix(" 秒（0=关闭，建议≥10）")
-        self.auto.setToolTip("每隔多少秒让方方用大模型自言自语一句")
+        self.auto.setToolTip("每隔多少秒让糯铃用大模型自言自语一句")
 
         f.addRow("API 地址", self.url)
         f.addRow("API Key", self.key)
         f.addRow("模型名称", self.model)
         f.addRow("人设提示词", self.prompt)
+        self.skin = QComboBox()
+        self.skin.addItem("星糖猫  ·  糯铃", "cat")
+        self.skin.addItem("透明流彩  ·  经典", "glass")
+        self.skin.setCurrentIndex(int(cfg.get("skin") == "glass"))
+        self.reduced = QCheckBox("轻柔模式")
+        self.reduced.setChecked(bool(cfg.get("reduce_motion")))
+        self.follow = QCheckBox("跟随鼠标视线")
+        self.follow.setChecked(bool(cfg.get("follow_cursor", True)))
+        toggles = QHBoxLayout()
+        toggles.addWidget(self.follow)
+        toggles.addWidget(self.reduced)
+        self.audition = QComboBox()
+        self.audition.addItem("自然待机", "idle")
+        for code, label in MOODS.items():
+            self.audition.addItem(label, code)
+        look.addRow("造型", self.skin)
+        look.addRow("试试表情", self.audition)
         look.addRow("色彩方案", self.scheme)
         look.addRow("流彩速度", flow_row)
         look.addRow("宠物大小", size_row)
+        look.addRow(toggles)
         f.addRow("自言自语", self.auto)
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         f.addRow(QLabel("密钥以明文保存在本机 config.json，请勿分享。"))
-        look.addRow(QLabel("单击聊天    ·    双击跳跃    ·    长按害羞"))
+        tips = QLabel("单击聊天    ·    双击跳跃    ·    长按害羞")
+        tips.setStyleSheet("color:#796990;font-size:9pt")
+        look.addRow(tips)
         btns.button(QDialogButtonBox.Ok).setText("保存")
         btns.button(QDialogButtonBox.Ok).setObjectName("save")
         btns.button(QDialogButtonBox.Cancel).setText("取消")
@@ -519,33 +501,36 @@ class SettingsDialog(QDialog):
             QSlider::groove:horizontal {height:5px;background:#dce2fa;border-radius:2px}
             QSlider::handle:horizontal {background:#6554cf;width:16px;margin:-6px 0;border-radius:8px}
         """)
-        self.phase = 0
+        self.motion = Motion()
+        self.last_frame = time.perf_counter()
         self.animation = QTimer(self)
+        self.animation.setTimerType(Qt.PreciseTimer)
         self.animation.timeout.connect(self.render_preview)
-        self.scheme.currentTextChanged.connect(self.render_preview)
-        self.size_slider.valueChanged.connect(self.render_preview)
-        self.flow.valueChanged.connect(self.render_preview)
+        self.audition.activated.connect(self.try_pose)
+        tabs.currentChanged.connect(lambda i: self.animation.stop() if i else self.animation.start(TICK_MS))
+        self.animation.start(TICK_MS)
         self.render_preview()
 
+    def try_pose(self, *_):
+        name = self.audition.currentData()
+        self.motion.play(None if name == "idle" else name)
+
     def render_preview(self, *_):
-        speed = self.flow.value()
-        if speed and not self.animation.isActive():
-            self.animation.start(TICK_MS)
-        elif not speed:
-            self.animation.stop()
-        self.phase = (self.phase + FLOW_MAX * speed / 100) % 360
-        pix = QPixmap(280, 144)
+        now = time.perf_counter()
+        soft = self.reduced.isChecked()
+        self.motion.step(now-self.last_frame, self.flow.value(), reduced=soft)
+        self.last_frame = now
+        if not self.motion.action:
+            self.audition.setCurrentIndex(0)
+        self.caption.setText(MOODS.get(self.motion.mode,"自然待机"))
+        pix = QPixmap(194, 218)
         pix.fill(Qt.transparent)
         p = QPainter(pix)
         p.setRenderHint(QPainter.Antialiasing)
-        p.translate(140, 72)
-        scale = 0.22 + self.size_slider.value() / 2000
+        p.translate(97, 109)
+        scale = .38 + self.size_slider.value() / 2100
         p.scale(scale, scale)
-        ring(p, QPointF(), H, RAD, FRAME_W, PALETTES[self.scheme.currentText()], self.phase)
-        p.setPen(QPen(INK_PINK, 9, Qt.SolidLine, Qt.RoundCap))
-        for x in (-36, 36):
-            p.drawArc(QRectF(x-11, -9, 22, 18), 0, 180*16)
-        p.drawArc(QRectF(-20, 10, 40, 22), 180*16, 180*16)
+        draw(p,self.motion,self.scheme.currentText(),soft,skin=self.skin.currentData())
         p.end()
         self.preview.setPixmap(pix)
 
@@ -570,7 +555,7 @@ class SettingsDialog(QDialog):
 
     @staticmethod
     def _flow_text(v):
-        speed = 360.0 / (FLOW_MAX * v / 100.0 * (1000.0 / TICK_MS)) if v else 0
+        speed = 720.0 / v if v else 0
         tag = "静止" if v == 0 else ("慢" if v < 30 else ("中" if v < 60 else "快"))
         txt = "·%s·" % tag
         if v:
@@ -582,6 +567,8 @@ class SettingsDialog(QDialog):
         self._cfg["api_key"] = self.key.text().strip()
         self._cfg["model"] = self.model.text().strip()
         self._cfg["system_prompt"] = self.prompt.toPlainText().strip()
+        self._cfg.update(skin=self.skin.currentData(), follow_cursor=self.follow.isChecked(),
+                         reduce_motion=self.reduced.isChecked())
         self._cfg["color_scheme"] = self.scheme.currentText()
         self._cfg["flow_speed"] = int(self.flow.value())
         self._cfg["pet_size"] = int(self.size_slider.value())
@@ -612,7 +599,7 @@ class LLMBridge(QObject):
             return
         cfg = self._cfg()
         if not cfg.get("api_key"):
-            self.failed.emit("还没有填 API Key 呢~ 右键方方 → API 设置 ⚙️")
+            self.failed.emit("还没有填 API Key 呢~ 右键糯铃 → 偏好设置 ⚙️")
             return
         self._busy = True
         threading.Thread(target=self._work, args=(dict(cfg), False, text), daemon=True).start()
@@ -703,28 +690,20 @@ class PetWindow(QWidget):
         self.setToolTip(APP_NAME)
         # 帧模式: full=整帧素材(sprites热替换) / compose=矢量环+表情层
         self._full_sprites = load_full_sprites()
-        self._faces = self._full_sprites or load_faces()
-        self._shadow = load_shadow()
-        self._ring_key = None
-        self._scheme_name = cfg.get("color_scheme", "蓝粉炫彩")
-        self._scheme_ok = self._scheme_name in PALETTES
-        self._stops = PALETTES.get(self._scheme_name, PALETTES["蓝粉炫彩"])
-        self._flow = 0.0
-        self._flow_step = FLOW_MAX * int(cfg.get("flow_speed", 0)) / 100.0
-
-        self._state = "idle"       # idle / jump / happy / shy
-        self._idx = 0
-        # 表情渐变控制器：从上一表情向下一表情插值(每 30s 一个)
-        self._mrph_from, self._mrph_to = 3, 0   # 起始显示第0个表情(微笑)
-        self._mrph_t = IDLE_TRANS + 0.5         # 初始已过过渡期 -> 直接定格在微笑
-        self._cur_eye = dict(IDLE_FACE_CYCLE[0][0])
-        self._cur_mouth = dict(IDLE_FACE_CYCLE[0][1])
-        # 眨眼事件（叠加在表情之上，独立于渐变周期）
-        self._next_blink = random.randint(*BLINK_EVERY)
-        self._blink_left = 0
-        self._was_moving = True
+        self._faces = {}
+        for action in ("idle", "jump", "happy", "shy"):
+            root = os.path.join(app_base(), "sprites", "faces")
+            if os.path.isdir(os.path.join(root,action)):
+                try:
+                    self._faces.update(_load_dir_pixmaps([root],[action]))
+                except RuntimeError:
+                    log("无法加载自定义表情", action)
+        self.motion = Motion()
+        self._last_frame = time.perf_counter()
+        self._state = "idle"
         self._dragging = False
         self._drag_delta = QPoint()
+        self._hover_start = None
         self._press_pos = None
         self._suppress_click = False
         self._click_timer = QTimer(self)
@@ -733,7 +712,8 @@ class PetWindow(QWidget):
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
-        self.timer.start(TICK_MS)
+        self.timer.setTimerType(Qt.PreciseTimer)
+        self.timer.start(self._interval())
 
         # 自言自语定时器
         self._auto_timer = QTimer(self)
@@ -746,8 +726,6 @@ class PetWindow(QWidget):
         self.chat = ChatInput()
         self.chat.submitted.connect(self._on_chat)
         # 动作节奏
-        self._act_acc = 0
-        self._hold_left = 0
         self._hold_timer = QTimer(self)
         self._hold_timer.setSingleShot(True)
         self._hold_timer.timeout.connect(self._on_hold_shy)
@@ -768,8 +746,16 @@ class PetWindow(QWidget):
         self.menu = QMenu()
         a1 = self.menu.addAction("显示 / 隐藏")
         a1.triggered.connect(self.toggle_visible)
-        a_shy = self.menu.addAction("害羞一下 (长按同理)")
-        a_shy.triggered.connect(self._play_shy)
+        moods = self.menu.addMenu("表情和动作")
+        for key, title in MOODS.items():
+            moods.addAction(title).triggered.connect(lambda checked=False, name=key: self._set_state(name))
+        self.menu.setStyleSheet("""
+            QMenu { background:#fffaff; color:#403558; padding:6px; border:1px solid #ded8f6;
+                    font:10pt 'Microsoft YaHei UI'; }
+            QMenu::item { padding:7px 28px 7px 14px; border-radius:6px }
+            QMenu::item:selected { background:#e7e2ff; color:#5743ac }
+            QMenu::separator {height:1px; background:#ece5f5; margin:4px}
+        """)
         asz = self.menu.addMenu("尺寸")
         asz.addAction("+ 放大").triggered.connect(lambda: self._change_size(20))
         asz.addAction("- 缩小").triggered.connect(lambda: self._change_size(-20))
@@ -798,10 +784,14 @@ class PetWindow(QWidget):
 
     # ---------------- 基础 ----------------
     def _make_icon(self):
-        pm = QPixmap(os.path.join(res_base(), "assets", "sprite_base.png"))
-        if pm.isNull():
-            pm = self._faces["idle"][0]
-        pm = pm.scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        pm = QPixmap(96,96)
+        pm.fill(Qt.transparent)
+        painter = QPainter(pm)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.translate(48,48)
+        painter.scale(.30,.30)
+        draw(painter,Motion(),self._cfg["color_scheme"],skin=self._cfg.get("skin","cat"))
+        painter.end()
         return QIcon(pm)
 
     def _apply_size(self):
@@ -824,174 +814,72 @@ class PetWindow(QWidget):
                   scr.bottom() - self.height() - 30)
 
     # ---------------- 帧渲染 ----------------
-    def _frame_index(self):
-        return min(self._idx, len(self._faces[self._state]) - 1)
+    def _interval(self):
+        return 33 if self._cfg.get("reduce_motion") else TICK_MS
 
-    def _action_scale_dy(self):
-        """动作的缩放/位移在关键帧间【连续插值】，避免按帧跳变卡顿。
-        帧索引管表情，位移/缩放走平滑曲线；定格结束前平滑回落待机位。"""
-        if self._full_sprites:
-            return 1.0, 0
-        seq = ACTION_SCALES[self._state]
-        i = min(self._frame_index(), len(seq) - 1)
-        j = min(i + 1, len(seq) - 1)
-        if self._hold_left > 0:
-            s0, d0 = seq[i]
-            if self._hold_left <= SETTLE_MS:      # 收尾 350ms 回落待机位
-                k = 1.0 - self._hold_left / float(SETTLE_MS)
-                return (s0 + (1.0 - s0) * k, d0 * (1.0 - k))
-            return s0, d0
-        if i == j or ACTION_FRAME_DT <= 0:
-            return seq[i]
-        ft = min(1.0, self._act_acc / ACTION_FRAME_DT)   # 帧内进度 0..1
-        s0, d0 = seq[i]
-        s1, d1 = seq[j]
-        return (s0 + (s1 - s0) * ft, d0 + (d1 - d0) * ft)
-
-    def _draw_flow_ring(self, p, scale_px):
-        """矢量绘制流彩圆角环(纯边框，无多余装饰)"""
-        ring(p, QPointF(), H * scale_px, RAD * scale_px,
-             FRAME_W * scale_px, self._stops, self._flow)
+    def _sprite(self, frames):
+        action = self.motion.action
+        if action not in frames:
+            action = "idle"
+        sequence = frames.get(action)
+        if not sequence:
+            return None
+        if action == "idle":
+            index = int(self.motion.time * 10) % len(sequence)
+        else:
+            index = min(len(sequence)-1, int(self.motion.age / DURATION[action] * len(sequence)))
+        return sequence[index]
 
     def paintEvent(self, ev):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         if self._full_sprites:
-            p.drawPixmap(self.rect(), self._full_sprites[self._state][self._frame_index()])
-            return
-        w = self.width()
-        s, dy = self._action_scale_dy()
-        k = w / S * s
-        cx = cy = w / 2
-        if self._state == "jump":
-            cy += max(dy * k, (H + FRAME_W / 2) * k - cy + 2)
-            dy = 0
-        # 柔影
-        if not self._shadow.isNull():
-            p.save()
-            p.setOpacity(0.6)
-            p.translate(cx + 5 * k, cy + 8 * k)
-            p.scale(k, k)
-            p.drawPixmap(-S // 2, -S // 2, self._shadow)
-            p.restore()
-            p.setOpacity(1.0)
-        # 流彩环
-        p.save()
-        p.translate(cx, cy)
-        if self._flow_step or self._state != "idle":
-            self._draw_flow_ring(p, k)
+            p.drawPixmap(self.rect(), self._sprite(self._full_sprites))
         else:
-            ratio = self.devicePixelRatioF()
-            key = (w, ratio, self._scheme_name, self._flow)
-            if self._ring_key != key:
-                self._ring_cache = QPixmap(round(w * ratio), round(w * ratio))
-                self._ring_cache.setDevicePixelRatio(ratio)
-                self._ring_cache.fill(Qt.transparent)
-                brush = QPainter(self._ring_cache)
-                brush.setRenderHint(QPainter.Antialiasing)
-                brush.translate(cx, cy)
-                self._draw_flow_ring(brush, k)
-                brush.end()
-                self._ring_key = key
-            p.drawPixmap(QPointF(-cx, -cy), self._ring_cache)
-        p.restore()
-        # 表情层：待机=参数化线条渐变；动作=PNG表情帧
-        p.save()
-        p.translate(cx, cy + dy * k)
-        p.scale(k, k)
-        if self._state == "idle" and not self._full_sprites:
-            self._draw_morph_face(p)
-        else:
-            p.drawPixmap(-S // 2, -S // 2,
-                         self._faces[self._state][self._frame_index()])
-        p.restore()
-        p.setOpacity(1.0)
-
-    def _draw_morph_face(self, p):
-        """颜文字极简表情：眼=短弧(^/⌒)/线(眨眼)，嘴=微笑弧。无眼球无色块。
-        与流彩环一样采用【居中坐标系】(中心=原点)。"""
-        e, m = self._cur_eye, self._cur_mouth
-        pen = QPen(INK_PINK, 9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        ey = 2
-        for sgn in (-1, 1):
-            ex = sgn * 36
-            if abs(e["arc"]) > 0.03:
-                # 短弧线眼睛：弦长22，弯度随 arc 平滑
-                depth = 3 + 13 * e["arc"]
-                pa = QPainterPath()
-                pa.moveTo(ex - 11, ey)
-                pa.quadTo(ex, ey - depth, ex + 11, ey)
-                p.setPen(pen); p.setBrush(Qt.NoBrush); p.strokePath(pa, pen)
-            if e["line"] > 0.03:          # 眨眼
-                p.setPen(pen)
-                p.drawLine(QPointF(ex - 9, ey), QPointF(ex + 9, ey))
-        # 微笑弧(嘴)
-        if m["down"] > 0.05:
-            pa = QPainterPath()
-            pa.moveTo(-24, 30)
-            pa.quadTo(0, 30 + 6 + 12 * m["down"], 24, 30)
-            p.setPen(pen); p.setBrush(Qt.NoBrush); p.strokePath(pa, pen)
+            p.translate(self.width()/2,self.height()/2)
+            p.scale(self.width()/320,self.height()/320)
+            draw(p,self.motion,self._cfg["color_scheme"],self._cfg.get("reduce_motion",False),
+                 self._sprite(self._faces), self._cfg.get("skin","cat"))
+        p.end()
 
     def _tick(self):
-        self._flow = (self._flow + self._flow_step) % 360.0   # 流彩前进
-        if self._state == "idle":
-            # ① 表情数值插值：30s 一周期，前 3.5s 线条渐变，其余停留
-            self._mrph_t += TICK_MS / 1000.0
-            if self._mrph_t >= IDLE_PERIOD:
-                self._mrph_t -= IDLE_PERIOD
-                self._mrph_from = self._mrph_to
-                self._mrph_to = (self._mrph_to + 1) % len(IDLE_FACE_CYCLE)
-            tt = min(1.0, self._mrph_t / IDLE_TRANS)
-            ease = tt * tt * (3 - 2 * tt)
-            a = IDLE_FACE_CYCLE[self._mrph_from]
-            b = IDLE_FACE_CYCLE[self._mrph_to]
-            for key in a[0]:
-                self._cur_eye[key] = a[0][key] + (b[0][key] - a[0][key]) * ease
-            for key in a[1]:
-                self._cur_mouth[key] = a[1][key] + (b[1][key] - a[1][key]) * ease
-            # ② 眨眼事件叠加（短促、平滑：上升~180ms/回落~320ms）
-            if self._blink_left > 0:
-                prog = 1.0 - self._blink_left / BLINK_DUR
-                f = min(prog / 0.36, (1.0 - prog) / 0.64, 1.0)
-                f = max(0.0, f)
-                for key in BLINK_EYE:
-                    self._cur_eye[key] = (self._cur_eye[key]
-                                          + (BLINK_EYE[key] - self._cur_eye[key]) * f)
-                self._blink_left -= TICK_MS
-            else:
-                self._next_blink -= TICK_MS
-                if self._next_blink <= 0:
-                    self._blink_left = BLINK_DUR
-                    self._next_blink = random.randint(*BLINK_EVERY)
-        elif self._state in ("jump", "happy", "shy"):
-            # 慢速播放动作帧，播完定格在最后一帧再停留片刻
-            if self._hold_left > 0:
-                self._hold_left -= TICK_MS
-                if self._hold_left <= 0:
-                    self._state = "idle"
-                    self._idx = 0
-            else:
-                self._act_acc += TICK_MS
-                if self._act_acc >= ACTION_FRAME_DT:
-                    self._act_acc -= ACTION_FRAME_DT   # 保留余量，插值相位连续
-                    self._idx += 1
-                    if self._idx >= len(self._faces[self._state]):
-                        self._idx = len(self._faces[self._state]) - 1
-                        self._hold_left = ACTION_HOLD[self._state]
-        if (self._flow_step or self._state != "idle" or self._mrph_t <= IDLE_TRANS + 0.12
-                or self._blink_left > 0 or self._next_blink <= TICK_MS or self._was_moving):
-            self.update()
-        self._was_moving = self._blink_left > 0 or self._state != "idle"
+        now = time.perf_counter()
+        dt = now-self._last_frame
+        self._last_frame = now
+        gaze = None
+        if self._cfg.get("follow_cursor",True):
+            delta = QCursor.pos()-self.frameGeometry().center()
+            distance = math.hypot(delta.x(),delta.y())
+            if distance < 620:
+                gain = min(1,(620-distance)/160)/max(90,distance)
+                gaze = (delta.x()*gain*12,delta.y()*gain*9)
+        if self._hover_start and now-self._hover_start > .55 and not self._pending and not self._dragging:
+            if not self.motion.action and not self._cfg.get("reduce_motion"):
+                self._set_state("curious")
+            self._hover_start = None
+        task = None
+        if self._dragging:
+            task = "drag"
+        elif self._pending:
+            task = "talk" if self._acc else "think"
+        self.motion.step(dt,self._cfg["flow_speed"],gaze,task,self._cfg.get("reduce_motion",False))
+        self._state = self.motion.mode
+        self.update()
 
     def _set_state(self, st):
+        self.motion.play(st if st!="idle" else None)
         self._state = st
-        self._idx = 0
-        self._act_acc = 0
-        self._hold_left = 0
+        self.update()
 
-    # ---------------- 鼠标交互 ----------------
+    def enterEvent(self, event):
+        self._hover_start = time.perf_counter()
+
+    def leaveEvent(self, event):
+        self._hover_start = None
+
     def mousePressEvent(self, e):
+        self._hover_start = None
         if e.button() != Qt.LeftButton:
             return super().mousePressEvent(e)
         self._press_pos = e.globalPos()
@@ -1025,7 +913,7 @@ class PetWindow(QWidget):
                 self._dragging = False
                 return
             self._dragging = False
-            self._click_timer.start(280)   # 释放后短延迟：区分单击/双击
+            self._click_timer.start(230)   # 释放后短延迟：区分单击/双击
 
     def mouseDoubleClickEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -1054,7 +942,8 @@ class PetWindow(QWidget):
     # ---------------- 动作 ----------------
     def _play_happy(self):
         self._set_state("happy")
-        self.bubble.hide_bubble()
+        if not self._pending:
+            self.bubble.hide_bubble()
 
     def _play_jump(self):
         self.bubble.hide_bubble()
@@ -1105,7 +994,7 @@ class PetWindow(QWidget):
         self.clear_action.setEnabled(not value)
         self.chat.send.setEnabled(not value)
         self.chat.send.setText("回复中" if value else "发送")
-        self.chat.edit.setPlaceholderText("可以先写下一条…" if value else "和方方说说话吧…")
+        self.chat.edit.setPlaceholderText("可以先写下一条…" if value else "和糯铃说说话吧…")
         self._place_chrome()
 
     def _on_auto_chat(self):
@@ -1144,6 +1033,7 @@ class PetWindow(QWidget):
         self._acc = resp
         self._set_pending(False)
         if self.isVisible() and resp:
+            self._set_state("talk")
             self.bubble.show_bubble(resp, self.frameGeometry(), sub=self._draft,
                                     keep_ms=min(30000, max(8000, len(resp)*140)))
             self._place_chrome()
@@ -1157,6 +1047,7 @@ class PetWindow(QWidget):
         if not self.chat.edit.text():
             self.chat.edit.setText(self._draft)
         self._draft = self._acc = ""
+        self._set_state("oops")
         self._notice(msg)
 
     def _place_chrome(self):
@@ -1175,12 +1066,14 @@ class PetWindow(QWidget):
             self.timer.stop()
             self._auto_timer.stop()
             self._click_timer.stop()
+            self._hold_timer.stop()
             self.hide()
             self.bubble.hide_bubble()
             self.chat.hide()
         else:
             self.show()
-            self.timer.start(TICK_MS)
+            self._last_frame = time.perf_counter()
+            self.timer.start(self._interval())
             self._schedule_auto_chat()
             self.raise_()
 
@@ -1210,11 +1103,8 @@ class PetWindow(QWidget):
 
     def _apply_appearance(self):
         self._apply_size()
-        self._scheme_name = self._cfg.get("color_scheme", "蓝粉炫彩")
-        self._stops = PALETTES.get(self._scheme_name, PALETTES["蓝粉炫彩"])
-        self._flow_step = FLOW_MAX * int(self._cfg.get("flow_speed", 0)) / 100.0
-        if not self._flow_step:
-            self._flow = 0.0
+        self.timer.setInterval(self._interval())
+        self.tray.setIcon(self._make_icon())
         self._schedule_auto_chat()
         self.update()
 
@@ -1240,6 +1130,20 @@ def main():
     QApplication.setQuitOnLastWindowClosed(False)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    if "--smoke-test" in sys.argv:
+        for skin in ("cat", "glass"):
+            motion = Motion(1)
+            for name in MOODS:
+                motion.play(name)
+                motion.step(.3)
+                canvas = QPixmap(240,240)
+                canvas.fill(Qt.transparent)
+                painter = QPainter(canvas)
+                painter.translate(120,120)
+                painter.scale(.75,.75)
+                draw(painter,motion,"蓝粉炫彩",skin=skin)
+                painter.end()
+        return
     cfg = load_config()
     w = PetWindow(cfg)
     w.show()

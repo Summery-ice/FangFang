@@ -1,125 +1,51 @@
-# FangFang · 镂空流彩透明桌宠 ✨
+# 糯铃 Mochime 2.0 · 星糖猫
 
-一个跑在 Windows 桌面上的透明小精灵「**方方**」：**背景透明、正方形镂空**，边框是流动的彩色渐变（流彩），内部漂浮着颜文字风格的粉色线条微表情——温柔微笑、眨眼、开心、害羞，每 30 秒舒缓变化。
+原名 FangFang（方方）。从 1.x 升级时，退出旧程序，将 Mochime.exe 放在原配置文件所在目录即可。
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/Python-3.9%2B-3776ab.svg)](pet.py)
-[![Build](https://github.com/Summery-ice/FangFang/actions/workflows/build.yml/badge.svg)](https://github.com/Summery-ice/FangFang/actions)
-[![Release](https://img.shields.io/github/v/release/Summery-ice/FangFang.svg)](https://github.com/Summery-ice/FangFang/releases)
+一只住在 Windows 桌面上的小猫。鼠标移近时它会看向你，停一会儿就歪头。长按会害羞，双击会先蹲一下再跳起来。想让桌面露出来，可以切回透明流彩框。
 
-使用 Python + PyQt5 绘制流彩边框，表情帧和阴影随 exe 打包。无需 API Key 也能使用动画、拖拽和外观设置。
+![星糖猫的四种表情](screenshot.png)
 
-## 下载 exe（免编译）
+## 运行
 
-正式版本发布后，到 [Releases](https://github.com/Summery-ice/FangFang/releases) 下载 `FangFang.exe`：**单文件、免安装、无控制台黑窗，双击即用。**
+将 `Mochime.exe` 放进可写目录，双击运行。升级前先退出旧版，同目录的 `config.json` 会继续生效。右键糯铃打开偏好设置，确认标题中有 2.0。请按版本号选择 [Releases](https://github.com/Summery-ice/Mochime/releases) 中的附件，旧版不包含星糖猫。
 
-> 每次打 `v*` tag，GitHub Actions 会自动重新构建并发布新 Release。
+| 操作 | 反馈 |
+| --- | --- |
+| 鼠标靠近、悬停 | 视线跟随、歪头 |
+| 单击 | 开心并打开输入框，Enter 发送，Esc 收起输入框 |
+| 双击 | 蓄力、腾空、落地回弹 |
+| 长按约 0.65 秒 | 脸红、低头 |
+| 拖动 | 惊讶，松开后记住位置 |
+| 右键或托盘 | 试播表情、切换显示、复制回复、清空对话、回到主屏和退出 |
 
-![方方](screenshot.png)
+![动作演示](Mochime-2.0.gif)
 
-要体验主分支的新功能，登录 GitHub，打开 [Actions](https://github.com/Summery-ice/FangFang/actions/workflows/build.yml)，选择成功的 main 构建，在 Artifacts 下载 FangFang-exe 并解压。升级前请备份旧目录中的 config.json。
+## 外观和聊天
 
-## 特性
+![偏好设置](settings.png)
 
-- 🪟 **透明置顶**无边框窗口，鼠标拖拽移动
-- 🧊 **镂空流彩方框**：4 套配色（蓝粉炫彩 / 红蓝炫彩 / 彩虹 / 青绿炫彩），流动速度可调（默认静止）
-- 🎭 **颜文字系表情**：眼睛=两条弧线、嘴=一条微笑弧；待机 30s 慢速渐变 + 偶尔眨眼
-- 💬 **AI 聊天**：OpenAI 兼容 API，流式逐字气泡回复，保持上下文，配置持久化
-- 💬 **自言自语**：可设定间隔（秒），让方方用大模型时不时冒一句软萌的话
-- 🖱️ 单击开心+聊天 / 双击跳跃 / **长按害羞** / 右键菜单（含尺寸 +−、害羞一下）
-- 📦 打包为单文件 exe（无控制台黑窗）
+- 两种造型、六套配色。轻柔模式关闭上下浮动和跳跃位移，减少动画刷新。流彩速度调到 0 可以固定颜色。
+- 桌宠默认不主动联网。使用聊天功能时，在「聊天与连接」填写可信的 OpenAI 兼容 API 基地址、模型和密钥。自言自语默认关闭，启用后会定期调用模型，可能产生费用。
+- 密钥以明文保存在本地 `config.json`。不要上传或分享这个文件。手动聊天保留最近五轮成功对话，清空对话、修改连接信息或退出时重置。
+- 等待回复时会思考，回复时会动嘴。请求失败会显示委屈表情，并在没有新草稿时恢复原输入。
+- 旧的 `sprites/<动作>` 整帧皮肤优先级最高，需包含 idle、happy、jump、shy。自定义表情可放在 `sprites/faces/<动作>`。若想看到完整的矢量动画，请移走自定义素材目录并重启。
 
-## 快速开始（源码运行）
+## 开发
 
-```bash
-pip install -r requirements.txt
+Windows + Python 3.12。主程序在 `pet.py`，表情、动作和绘制在 `motion.py`。动画以实际经过时间推进，默认目标约 60 FPS，具体表现取决于设备。
+
+```powershell
+python -m pip install -r requirements.txt
+python -X utf8 -m unittest -v test_chat
 python pet.py
 ```
 
-## 打包成单文件 exe
+打包命令与自动构建使用相同的资源。
 
-```bat
-pip install pyinstaller
-pyinstaller --noconfirm --onefile --windowed --name FangFang ^
-  --icon assets\pet.ico ^
-  --add-data "assets\faces;assets\faces" ^
-  --add-data "assets\shadow.png;assets" ^
-  --add-data "assets\sprite_base.png;assets" pet.py
+```powershell
+python -m PyInstaller --noconfirm --onefile --windowed --name Mochime --icon assets/starcat.ico --add-data "assets/faces;assets/faces" --add-data "assets/shadow.png;assets" --add-data "assets/sprite_base.png;assets" pet.py
+Start-Process -FilePath .\dist\Mochime.exe -ArgumentList '--smoke-test' -Wait -PassThru
 ```
-
-产物在 `dist\FangFang.exe`（约 41MB，含 PyQt5 + requests + 素材）。
-
-## 交互操作
-
-| 操作 | 效果 |
-|---|---|
-| **拖拽** | 移动位置 |
-| **单击** | 开心动作 + 弹出聊天输入框（气泡架在输入框上方） |
-| **双击** | 跳跃 |
-| **长按（0.85s）** | 害羞（颜文字下弯眼） |
-| **左键输入回车 / 发送** | 流式 AI 回复 |
-| **右键 / 托盘** | 显示隐藏、害羞一下、尺寸、偏好设置、退出 |
-
-> 桌宠默认**静止不动**（无自动漫游），位置只随拖拽改变。
-
-## 配置
-
-右键方方或托盘图标，选择 **偏好设置**。在「外观与动作」里预览配色、流速和相对大小，点击保存生效。「聊天与连接」用于设置模型和主动聊天。
-
-- **回到主屏** 可找回留在断开显示器上的方方。
-- **复制上一条回复** 只复制最近一次成功的手动聊天回复。
-- **清空对话** 清除本次运行中的模型上下文。更换接口、密钥、模型或人设也会重置上下文。
-- **回复中** 可以继续写下一条消息。请求失败时，输入框为空则恢复原消息，已有新草稿时优先保留草稿。
-- 隐藏后暂停动画和主动聊天。已发出的请求仍会完成，隐藏期间不会弹出回复。
-
-![偏好设置预览](settings.png)
-
-### 可调选项
-
-
-- **API 地址**：OpenAI 兼容基地址，如 `https://api.deepseek.com/v1`
-- **API Key / 模型名称 / 人设提示词**
-- **色彩方案**：边框流彩配色
-- **流彩速度**：滑动调节（0 = 静止）
-- **宠物大小**：100–500 px
-- **自言自语**：间隔秒数（0 = 关闭）
-
-设置自动保存到程序同目录 `config.json`（自动生成，**含明文 API Key，请勿分享或提交**，重启自动加载）。
-
-## 目录结构
-
-```
-pet.py              主程序（窗口/矢量渲染/表情引擎/聊天/设置）
-prep.py             素材预处理（重绘表情层/阴影/图标/预览）
-assets/faces/       各动作表情层（PNG，可热替换）
-assets/shadow.png   柔影
-assets/pet.ico      图标
-test_chat.py        离线回归测试（模拟流式回复）
-screenshot.png      README 截图
-requirements.txt    Python 依赖
-```
-
-### 重新生成素材
-
-```bash
-pip install pillow numpy scipy
-python prep.py
-```
-
-### 素材热替换（无需重打包）
-
-在 exe 同目录建 `sprites`：
-- 放 `sprites/<动作>/fNN.png`（整帧含边框）→ 整体替换动画
-- 或放 `sprites/faces/<动作>/fNN.png` → 仅替换表情层
-
-## 离线测试
-
-安装依赖后运行 `python -X utf8 -m unittest -v test_chat`。测试使用临时配置和模拟响应，不访问模型服务。
-
-## 聊天记录
-
-手动聊天保留最近 5 轮成功对话，退出后清空。自言自语和失败请求不会写入上下文。聊天时，消息和人设会发送给你配置的 API 服务。
-
-## 许可
 
 [MIT](LICENSE)

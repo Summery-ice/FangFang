@@ -79,6 +79,48 @@ class PetTests(unittest.TestCase):
 
 
 
+class AnimationTests(unittest.TestCase):
+    def test_frame_rate_independence(self):
+        for fps in (30,60,120):
+            m = pet.Motion(42)
+            m.play("jump")
+            for _ in range(fps//2):
+                m.step(1/fps,80)
+            self.assertAlmostEqual(m.phase,20)
+            self.assertAlmostEqual(m.lift,32*4*(.34/.54)*(1-.34/.54))
+            m.step(1)
+            self.assertEqual(m.mode,"idle")
+
+    def test_blink(self):
+        m = pet.Motion()
+        m.step(2.19)
+        self.assertAlmostEqual(m.blink,1)
+        m.step(.2)
+        self.assertEqual(m.blink,0)
+
+    def test_reduced(self):
+        m = pet.Motion()
+        m.play("jump")
+        m.step(.45, reduced=True)
+        self.assertEqual((m.lift,m.squeeze,m.lean),(0,0,0))
+
+    def test_interrupt(self):
+        m = pet.Motion()
+        m.play("jump")
+        m.step(.42)
+        m.play("shy")
+        before = m.pose
+        m.step(.001)
+        self.assertGreater(m.lift,29)
+        self.assertLess(max(abs(a-b) for a,b in zip(before,m.pose)),.5)
+
+    def test_chat_modes(self):
+        m = pet.Motion()
+        for name in ("think", "talk", "drag"):
+            m.step(.3, task=name)
+            self.assertEqual(m.mode,name)
+
+
 class WindowTests(unittest.TestCase):
     def setUp(self):
         with patch("pet.log"), patch.object(pet.QSystemTrayIcon, "show"):
@@ -127,8 +169,8 @@ class WindowTests(unittest.TestCase):
     def test_motion(self):
         for state in ("jump", "happy", "shy"):
             self.w._set_state(state)
-            for _ in range(140):
-                self.w._tick()
+            self.w._last_frame -= 4
+            self.w._tick()
             self.assertEqual(self.w._state, "idle")
         self.assertFalse(self.w.grab().isNull())
 

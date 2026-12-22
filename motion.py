@@ -1,0 +1,351 @@
+"""Mochime 2.0 — continuous pose controller and transparent Qt renderer."""
+from math import sin, cos, exp, pi
+from random import Random
+from PyQt5.QtCore import Qt, QPointF, QRectF
+from PyQt5.QtGui import QColor, QPen, QPainterPath, QConicalGradient, QLinearGradient, QBrush
+
+# Aperture L/R, eyelid arch, smile, mouth width/opening, blush, tilt, brow, accent
+POSES = {
+    "idle":    (1, 1, 0, 10, 15, 0, .36, 0, 0, 0),
+    "curious": (1.19, 1.08, 0, 2, 8, 10, .25, -7, .85, 0),
+    "happy":   (0, 0, 13, 12, 21, 18, .85, 3, 0, 1),
+    "wink":    (1.12, 0, 11, 12, 17, 4, .8, -6, 0, 1),
+    "shy":     (.22, .22, -6, 6, 11, 0, 1, 6, .2, 0),
+    "jump":    (1.2, 1.2, 0, 9, 17, 23, .76, -3, .5, 1),
+    "sleep":   (0, 0, -7, 4, 12, 0, .3, 5, 0, 0),
+    "think":   (.86, .95, 0, -2, 10, 0, .15, -5, .7, 0),
+    "talk":    (.97, .97, 0, 9, 16, 9, .52, 1, 0, 0),
+    "oops":    (.73, .73, 0, -9, 14, 0, .24, -3, 1, 0),
+    "drag":    (1.25, 1.25, 0, 0, 10, 15, .56, 0, 1, 0),
+}
+MOODS = {"happy":"开心", "wink":"眨眼", "shy":"害羞", "jump":"跳跃",
+         "curious":"好奇", "sleep":"打盹", "think":"思考", "talk":"说话", "oops":"委屈"}
+DURATION = dict(happy=1.65, wink=1.32, shy=2.5, jump=1.12, curious=2,
+                sleep=3.5, think=2.8, talk=2.4, oops=2.1)
+THEMES = {
+    "蓝粉炫彩": ("#65cdff","#8283ff","#d58bfa","#ff86b2","#bf9cff","#678dff"),
+    "红蓝炫彩": ("#67afff","#5369ed","#ba6ee4","#ff658c","#ff916b","#c584ff"),
+    "彩虹": ("#5cc8ff","#9a86ff","#ff83bf","#ffad66","#ffdf68","#54e2bb"),
+    "青绿炫彩": ("#4edac7","#5bafff","#678ae8","#74e4cd","#a1f1bc","#50dfca"),
+    "桃子汽水": ("#ff92ab","#ffb285","#ffd58f","#ffacaa","#ff80af","#ed8fc7"),
+    "晚安月光": ("#8c98eb","#656cc6","#8584dd","#c8a5fa","#baa0ec","#849ff4"),
+}
+
+
+def mix(a, b, k):
+    return a + (b-a)*k
+
+
+def pulse(x):
+    return sin(pi*x)**2 if 0 < x < 1 else 0.
+
+
+class Motion:
+    def __init__(self, seed=None):
+        self.rng = Random(seed)
+        self.time = self.age = self.phase = self.blink = 0.
+        self.action = None
+        self.mode = "idle"
+        self.pose = POSES["idle"]
+        self.next_blink = 2.1
+        self.next_look = 1.5
+        self.look = (0, 0)
+        self.x = self.y = self.lift = self.squeeze = self.lean = 0.
+        self.idle_until = 0.
+        self.next_mood = 7.
+        self.idle_mood = "idle"
+
+    def play(self, name):
+        if name == "jump" and self.action == "jump" and self.age < .88:
+            return
+        self.action = name
+        self.age = 0.
+        self.idle_until = 0.
+        self.next_mood = self.time + self.rng.uniform(7, 13)
+
+    def step(self, dt, speed=0, gaze=None, task=None, reduced=False):
+        dt = max(0., dt)
+        self.time += dt
+        self.age += dt
+        t = self.time
+        self.phase = (self.phase + dt*speed*.5) % 360 if speed else 0
+        if self.action and self.age >= DURATION[self.action]:
+            self.action = None
+        if t >= self.next_mood:
+            self.idle_mood = self.rng.choice(("curious", "wink", "sleep", "shy"))
+            self.idle_until = t + DURATION[self.idle_mood]
+            self.next_mood = t + self.rng.uniform(9, 16)
+        idle = self.idle_mood if t < self.idle_until and not reduced else "idle"
+        self.mode = task or self.action or idle
+        target = POSES[self.mode]
+        k = 1 - exp(-dt*15)
+        self.pose = tuple(mix(a,b,k) for a,b in zip(self.pose,target))
+        if t >= self.next_look:
+            self.look = (self.rng.uniform(-6,6), self.rng.uniform(-3,4))
+            self.next_look = t + self.rng.uniform(1.6, 3.6)
+        gx, gy = gaze if gaze is not None else self.look
+        if self.mode == "think":
+            gx, gy = 10*sin(t*3), -10
+        elif self.mode == "shy":
+            gx, gy = -6, 9
+        elif self.mode == "sleep" or reduced:
+            gx, gy = 0, 0
+        self.x = mix(self.x, gx, 1-exp(-dt*10))
+        self.y = mix(self.y, gy, 1-exp(-dt*10))
+        elapsed = t-self.next_blink
+        self.blink = pulse(elapsed/.18)
+        if elapsed >= .18:
+            self.next_blink = t + self.rng.uniform(2.3, 5.8)
+        # Anticipation, ballistic flight, landing and a smaller rebound.
+        a = self.age
+        if self.mode == "jump" and not reduced:
+            u = max(0., min(1., (a-.16)/.54))
+            self.lift = 32*4*u*(1-u) + 5*pulse((a-.80)/.22)
+            self.squeeze = .13*pulse(a/.16) - .035*pulse(u) + .14*pulse((a-.70)/.16)
+        else:
+            self.lift *= exp(-dt*18)
+            self.squeeze *= exp(-dt*20)
+        self.lean = mix(self.lean, .0 if reduced else self.pose[7], 1-exp(-dt*12))
+
+
+def oval(p, x, y, rx, ry, color):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(color))
+    p.drawEllipse(QPointF(x,y), rx, ry)
+
+
+def stroke(p, path, color, width):
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(color),width,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
+    p.drawPath(path)
+
+
+def curve(x, y, w, bend):
+    path = QPainterPath(QPointF(x-w, y))
+    path.quadTo(x, y+2*bend, x+w, y)
+    return path
+
+
+def twinkle(p, x, y, r, color):
+    path = QPainterPath(QPointF(x,y-r))
+    for dx,dy in ((.74,0),(0,1),(-.74,0),(0,-1)):
+        path.quadTo(x,y,x+dx*r,y+dy*r)
+    p.fillPath(path,QColor(color))
+
+
+def face(p, m, reduced):
+    left,right,arch,smile,width,opening,blush,_,brow,accent = m.pose
+    ink = "#493759"
+    p.save()
+    p.translate(m.x,m.y)
+    for side, eye in ((-1,left),(1,right)):
+        x = side*45
+        p.save()
+        p.setOpacity(blush)
+        oval(p, side*64, 18, 17, 8, "#ff88ab")
+        for i in (-1,0,1):
+            p.setPen(QPen(QColor("#ff557e"),2.4,Qt.SolidLine,Qt.RoundCap))
+            p.drawLine(QPointF(side*64+i*7-1.5,21),QPointF(side*64+i*7+1.5,15))
+        p.restore()
+        h = eye*(1-m.blink)
+        cy = -9 + (1-h)*3
+        # A single Bézier contour collapses into the closed eyelid.
+        w = 14-3*h
+        depth = 16*h
+        bend = -arch*max(0,1-h)
+        shape = QPainterPath(QPointF(x-w,cy))
+        control = w*(.34+.66*min(1,h*1.6))
+        upper = cy+(bend-depth)*4/3
+        lower = cy+(bend+depth)*4/3
+        shape.cubicTo(x-control,upper,x+control,upper,x+w,cy)
+        shape.cubicTo(x+control,lower,x-control,lower,x-w,cy)
+        stroke(p,shape,"#bbffffff",9)
+        p.fillPath(shape,QColor(ink))
+        stroke(p,shape,ink,5.6)
+        if h > .23:
+            p.save()
+            p.setClipPath(shape, Qt.IntersectClip)
+            p.setOpacity(min(1,(h-.23)*2))
+            oval(p,x,cy+depth*.93,11,6,"#9779d6")
+            oval(p,x-3,cy-depth*.36,4.1,4.1,"white")
+            oval(p,x+4,cy+2,1.8,1.8,"#ffeeff")
+            p.restore()
+        if brow>.03:
+            p.save()
+            p.setOpacity(brow)
+            p.translate(x,-39)
+            p.rotate(side*(12 if smile<0 else -7))
+            stroke(p,curve(0,0,10,-3),ink,4.5)
+            p.restore()
+    if m.mode=="talk" and not reduced:
+        opening *= 1+.7*sin(m.time*23)*cos(m.time*6)
+    y = 18
+    mouth = curve(0,y,width,smile-opening*.42)
+    mouth.quadTo(0,y+2*(smile+opening*.67),-width,y)
+    stroke(p,mouth,"#bbffffff",9)
+    p.fillPath(mouth,QColor("#702f53"))
+    stroke(p,mouth,ink,5.5)
+    if opening>3:
+        p.save()
+        p.setClipPath(mouth,Qt.IntersectClip)
+        oval(p,0,y+smile+opening*.76,width*.8,opening*.61,"#ff91a4")
+        p.restore()
+    p.restore()
+    if accent>.02:
+        p.save()
+        p.setOpacity(accent)
+        r = 10 if reduced else 10+3*sin(m.time*8)
+        twinkle(p,76,-57,r,"#ffbb45")
+        twinkle(p,88,-38,r*.56,"#ffaa72")
+        twinkle(p,-79,-39,r*.72,"#b799ff")
+        p.restore()
+    if m.mode == "sleep":
+        p.save()
+        p.translate(44,-47 if reduced else -48+4*sin(m.time*3))
+        for i in range(2):
+            z = QPainterPath(QPointF(0,0))
+            z.lineTo(11,0)
+            z.lineTo(0,10)
+            z.lineTo(11,10)
+            stroke(p,z,"#9081cd",3.5)
+            p.translate(15,-15)
+            p.scale(1.18,1.18)
+        p.restore()
+    if m.mode == "think":
+        for i in range(3):
+            oval(p,12+i*16,-61,4,4 if reduced else 4+1.7*sin(m.time*6-i),ink)
+
+
+def cat(p, m, colors, grad, wave, reduced):
+    edge = "#62537f"
+    light = QColor(colors[0]).lighter(120)
+    pink = QColor(colors[3]).lighter(113)
+    # A curled tail behind the body. Keep its silhouette inside the canvas.
+    p.save()
+    p.translate(72,55)
+    p.rotate(0 if reduced else 9*sin(m.time*3)+m.lean)
+    tail = QPainterPath(QPointF(0,8))
+    tail.cubicTo(34,27,75,-7,49,-33)
+    tail.cubicTo(40,-43,31,-37,32,-30)
+    stroke(p,tail,edge,32)
+    stroke(p,tail,light,23)
+    oval(p,34,-31,11,11,"#fffaff")
+    p.restore()
+    for side in (-1,1):
+        p.save()
+        p.translate(side*63,-55)
+        p.scale(side,1)
+        flick = 0 if reduced else pulse(((m.time+side*.12)%4.6)/.33)
+        p.rotate(6+flick*12+max(0,-m.pose[2])*2+wave*2)
+        ear = QPainterPath(QPointF(-45,-27))
+        ear.cubicTo(-30,-48,2,-78,14,-72)
+        ear.cubicTo(25,-68,34,-22,30,17)
+        ear.closeSubpath()
+        p.fillPath(ear,light if side<0 else pink)
+        stroke(p,ear,edge,5)
+        inner=QPainterPath(QPointF(-23,-26))
+        inner.quadTo(3,-56,10,-54)
+        inner.quadTo(16,-50,16,-10)
+        p.fillPath(inner,QColor("#ff9eb8"))
+        p.restore()
+    body = QPainterPath()
+    body.moveTo(0,-92)
+    body.cubicTo(79,-92,99,-66,104,-2)
+    body.cubicTo(120,85,76,100,0,100)
+    body.cubicTo(-76,100,-120,85,-104,-2)
+    body.cubicTo(-99,-66,-79,-92,0,-92)
+    body.closeSubpath()
+    p.fillPath(body,grad)
+    stroke(p,body,edge,5)
+    p.save()
+    p.setClipPath(body,Qt.IntersectClip)
+    p.translate(0,2)
+    p.scale(.932,.904)
+    fur=QLinearGradient(0,-90,0,104)
+    fur.setColorAt(0,QColor("#ffffff"))
+    fur.setColorAt(.62,QColor("#fffafb"))
+    fur.setColorAt(1,QColor("#e9e2ff"))
+    p.fillPath(body,fur)
+    p.restore()
+    # Forehead markings and whiskers.
+    for i in (-1,0,1):
+        oval(p,i*15,-78,5,10 if i==0 else 7,"#dbd4fb")
+    for side in (-1,1):
+        for i in (0,1):
+            p.setPen(QPen(QColor(edge),4,Qt.SolidLine,Qt.RoundCap))
+            p.drawLine(QPointF(side*88,12+i*11),QPointF(side*111,7+i*22))
+        p.save()
+        lift = 0 if reduced else m.pose[-1]*(10+7*sin(m.time*8+side))
+        p.translate(side*47,86-lift+side*wave)
+        paw=QPainterPath()
+        paw.addRoundedRect(QRectF(-22,-17,44,32),16,16)
+        p.fillPath(paw,QColor("#fffaff"))
+        stroke(p,paw,edge,4.5)
+        for dx in (-5,5):
+            p.setPen(QPen(QColor("#b9a5d6"),3,Qt.SolidLine,Qt.RoundCap))
+            p.drawLine(QPointF(dx,8),QPointF(dx,13))
+        p.restore()
+    p.save()
+    p.translate(-72,-68)
+    p.rotate(-14+wave*4)
+    star = QPainterPath(QPointF(0,-22))
+    for i in range(1,11):
+        a = pi*i/5
+        r = 12 if i%2 else 22
+        star.lineTo(r*sin(a),-r*cos(a))
+    star.closeSubpath()
+    p.fillPath(star,QColor("#ffdd71"))
+    stroke(p,star,edge,4)
+    oval(p,-4,-5,4,3,"#fff9cb")
+    p.restore()
+
+
+def draw(p, m, scheme, reduced=False, custom=None, skin="cat"):
+    """Painter origin at pet center, 320 logical units across."""
+    t = m.time
+    wave = 0 if reduced else sin(t*2.35)
+    bounce = 0 if reduced or m.action!="happy" else 9*pulse(m.age/.38)+4*pulse((m.age-.38)/.32)
+    p.save()
+    p.translate(0, 2+3*wave-m.lift-bounce+96*m.squeeze)
+    p.rotate(m.lean)
+    p.scale(1+.007*wave+.48*m.squeeze, 1-.012*wave-m.squeeze)
+    colors = THEMES.get(scheme,THEMES["蓝粉炫彩"])
+    grad = QConicalGradient(QPointF(), 45+m.phase)
+    for i,c in enumerate(colors+(colors[0],)):
+        grad.setColorAt(i/len(colors), QColor(c))
+    if skin == "cat":
+        p.translate(-7,7)
+        p.scale(.88,.88)
+        cat(p,m,colors,grad,wave,reduced)
+        p.translate(0,4)
+        if custom is None:
+            face(p,m,reduced)
+        else:
+            p.drawPixmap(QRectF(-160,-160,320,320),custom,QRectF(custom.rect()))
+        p.restore()
+        return
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(-109,-109,218,218),47,47)
+    p.save()
+    p.translate(0,4)
+    stroke(p,path,"#17453585",22)
+    p.restore()
+    stroke(p,path,"#aaffffff",21)
+    p.setPen(QPen(QBrush(grad),17))
+    p.drawPath(path)
+    sheen = QLinearGradient(0,-113,0,115)
+    sheen.setColorAt(0,QColor("#82ffffff"))
+    sheen.setColorAt(.45,QColor("#00ffffff"))
+    sheen.setColorAt(1,QColor("#36ffffff"))
+    p.setPen(QPen(QBrush(sheen),5))
+    p.drawPath(path)
+    shine = QPainterPath(QPointF(-96,-90))
+    shine.quadTo(-85,-107,-64,-108)
+    stroke(p,shine,"#ccffffff",4)
+    oval(p,-51,-108,3,2.3,"#ccffffff")
+    if custom is None:
+        face(p,m,reduced)
+    else:
+        p.drawPixmap(QRectF(-160,-160,320,320),custom,QRectF(custom.rect()))
+    p.restore()
+

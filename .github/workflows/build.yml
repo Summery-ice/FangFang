@@ -32,12 +32,17 @@ jobs:
       - run: python -m pip install PyQt5 requests "pyinstaller>=6"
       - name: 打包单文件 exe
         shell: pwsh
-        run: pyinstaller --noconfirm --onefile --windowed --name FangFang --icon assets/pet.ico --add-data "assets/faces;assets/faces" --add-data "assets/shadow.png;assets" --add-data "assets/sprite_base.png;assets" pet.py
+        run: pyinstaller --noconfirm --onefile --windowed --name Mochime --icon assets/starcat.ico --add-data "assets/faces;assets/faces" --add-data "assets/shadow.png;assets" --add-data "assets/sprite_base.png;assets" pet.py
+      - name: Verify packaged renderer
+        shell: pwsh
+        run: |
+          $process = Start-Process -FilePath .\dist\Mochime.exe -ArgumentList '--smoke-test' -Wait -PassThru -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { throw "Renderer test failed" }
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
-          name: FangFang-exe
-          path: dist/FangFang.exe
+          name: Mochime-exe
+          path: dist/Mochime.exe
 
   release:
     permissions:
@@ -49,10 +54,10 @@ jobs:
       - name: 下载构建产物
         uses: actions/download-artifact@v4
         with:
-          name: FangFang-exe
+          name: Mochime-exe
       - name: 发布 Release
         env:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" --verify-tag FangFang.exe --title "FangFang $TAG" --notes "自动打包的 Windows 单文件 exe（无控制台黑窗，双击即用）"
+        run: gh release create "$TAG" --verify-tag Mochime.exe --title "Mochime $TAG" --notes "自动打包的 Windows 单文件 exe（无控制台黑窗，双击即用）"
