@@ -32,7 +32,10 @@ jobs:
       - run: python -m pip install PyQt5 requests "pyinstaller>=6"
       - name: 打包单文件 exe
         shell: pwsh
-        run: pyinstaller --noconfirm --onefile --windowed --name Mochime --icon assets/starcat.ico --add-data "assets/faces;assets/faces" --add-data "assets/shadow.png;assets" --add-data "assets/sprite_base.png;assets" pet.py
+        run: |
+          ./buildvoice.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Voice helper build failed" }
+          pyinstaller --noconfirm Mochime.spec
       - name: Verify packaged renderer
         shell: pwsh
         run: |
@@ -49,7 +52,7 @@ jobs:
       contents: write
     needs: build
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || (github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release Mochime v5.0.0')
     steps:
       - name: 下载构建产物
         uses: actions/download-artifact@v4
@@ -60,4 +63,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" --verify-tag Mochime.exe --title "Mochime $TAG" --notes "自动打包的 Windows 单文件 exe（无控制台黑窗，双击即用）"
+        run: |
+          if [ "$TAG" = main ]; then TAG=v5.0.0; fi
+          gh release create "$TAG" --target "$GITHUB_SHA" Mochime.exe --title "糯铃 Mochime $TAG" --notes "Windows x64 单文件版。新增软糯语音、分时作息、梦境、生日装扮与互动彩蛋。退出旧版后保留原配置与记忆文件，替换 Mochime.exe 即可。麦克风默认关闭。"

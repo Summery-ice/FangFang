@@ -1,4 +1,4 @@
-"""Mochime 4.2 — continuous pose controller and transparent Qt renderer."""
+"""Mochime 5.0 — continuous pose controller and transparent Qt renderer."""
 from math import sin, cos, exp, pi
 from random import Random
 from PyQt5.QtCore import Qt, QPointF, QRectF
@@ -56,8 +56,25 @@ DURATION.update(wash=3.2,stretch=2.6,lookdown=2.45,pounce=1.1,starwish=3.8)
 MOODS.update(wash="洗洗脸",stretch="伸懒腰",lookdown="探头看看",pounce="扑一下",starwish="接住星星")
 
 
+DURATION.update(nuzzle=2.25, visit=2.4, tailplay=3.4, daydream=3.6, firefly=3.8)
+MOODS.update(nuzzle="蹭蹭",visit="偷偷探头",tailplay="玩尾巴",daydream="发呆",firefly="追光点")
+POSES.update(nuzzle=POSES["shy"],visit=POSES["curious"],tailplay=POSES["wink"],
+             daydream=(.72,.72,0,3,7,5,.28,4,0,0),firefly=POSES["curious"])
+
+def light_pos(a):
+    return 116*sin(3*a), -98+34*cos(4*a)
+
+POSES["drowsy"]=(.28,.28,-4,2,9,9,.34,7,0,0)
+
+POSES.update(hide53=POSES["curious"],gift53=POSES["happy"],party53=POSES["wave"],pout53=(1.04,1.04,0,2,10,0,1,0,1,0))
+DURATION.update(hide53=4.4,gift53=4.,party53=4.,pout53=2.6)
+MOODS.update(hide53="捉迷藏",gift53="送星星",party53="庆祝",pout53="鼓脸颊")
+
 class Motion:
+    side=1
     def __init__(self, seed=None):
+        self.mic=False
+        self.lip=None
         self.air = self.walk = self.stride = 0
         self.toy = self.perched = False
         self.outfit = "星星发夹"
@@ -108,14 +125,23 @@ class Motion:
             self.turn = 0.
         rest = self.mode in ("sleep","peek") and not reduced
         self.nap = mix(self.nap,float(rest),1-exp(-dt*5))
-        self.paw = pulse(self.age/2.3) if self.mode=="wave" and not reduced else 0.
+        self.paw = pulse(self.age/2.3) if self.mode in ("wave","party53") and not reduced else 0.
         k = 1 - exp(-dt*15)
+        if self.mode=="pout53" and self.age>1.85:
+            target=(1.09,1.02,0,5,11,0,.7,0,.18,0)
         self.pose = tuple(mix(a,b,k) for a,b in zip(self.pose,target))
         if t >= self.next_look:
             self.look = (self.rng.uniform(-6,6), self.rng.uniform(-3,4))
             self.next_look = t + self.rng.uniform(1.6, 3.6)
         gx, gy = gaze if gaze is not None else self.look
-        if self.mode=="lookdown" and not reduced:
+        if self.mode=="firefly" and not reduced:
+            x,y=light_pos(self.age)
+            gx,gy=x*.12,y*.1
+        elif self.mode=="tailplay" and not reduced:
+            gx,gy=13,9
+        elif self.mode=="daydream":
+            gx,gy=-4,-6
+        elif self.mode=="lookdown" and not reduced:
             gx,gy=13*sin(3*t),22*pulse(self.age/2.45)
         elif self.mode=="starwish":
             gx,gy=0,-9
@@ -125,6 +151,11 @@ class Motion:
             gx, gy = -6, 9
         elif self.mode in ("sleep","peek") or reduced:
             gx, gy = 0, 0
+        if self.mode=="pout53" and not reduced:
+            if self.age<1.8:
+                gx,gy=-self.side*11,-2
+            elif self.age<2.42:
+                gx,gy=self.side*12,-5
         self.x = mix(self.x, gx, 1-exp(-dt*10))
         self.y = mix(self.y, gy, 1-exp(-dt*10))
         elapsed = t-self.next_blink
@@ -143,7 +174,10 @@ class Motion:
         else:
             self.lift *= exp(-dt*18)
             self.squeeze *= exp(-dt*20)
-        self.lean = mix(self.lean, .0 if reduced else self.pose[7], 1-exp(-dt*12))
+        tilt=self.pose[7]
+        if self.mode=="pout53":
+            tilt=-self.side*8*min(1,self.age/.4,max(0,(2.53-self.age)/.75))
+        self.lean = mix(self.lean, .0 if reduced else tilt, 1-exp(-dt*12))
 
 
 def oval(p, x, y, rx, ry, color):
@@ -175,12 +209,30 @@ def face(p, m, reduced):
     left,right,arch,smile,width,opening,blush,_,brow,accent = m.pose
     ink = "#493759"
     p.save()
+    pout=m.mode=="pout53" and not reduced
+    if pout:
+        p.save()
+        p.translate(-m.side*116,-111)
+        k=min(1,m.age/.19,max(0,(1.92-m.age)/.24))*(1+.085*sin(13*m.age))
+        p.scale(k,k)
+        p.rotate(-12*m.side)
+        for color,size in (("#fff9fa",10),("#f04458",5.5)):
+            for i in range(4):
+                mark=QPainterPath(QPointF(5,-18))
+                mark.quadTo(4,-4,18,-5)
+                stroke(p,mark,color,size)
+                p.rotate(90)
+        p.restore()
     p.translate(m.x,m.y)
     for side, eye in ((-1,left),(1,right)):
         x = side*45
         p.save()
         p.setOpacity(blush)
-        oval(p, side*64, 18, 17, 8, "#ff88ab")
+        if m.mode=="pout53" and not reduced:
+            k=min(1,m.age/.28,max(0,(2.4-m.age)/.64))
+            oval(p,side*64,18,17+8*k,8+11*k,"#ff91a8")
+            oval(p,side*64-6,18-10*k,5*k,2*k,"#ffd6df")
+        else:oval(p, side*64, 18, 17, 8, "#ff88ab")
         for i in (-1,0,1):
             p.setPen(QPen(QColor("#ff557e"),2.4,Qt.SolidLine,Qt.RoundCap))
             p.drawLine(QPointF(side*64+i*7-1.5,21),QPointF(side*64+i*7+1.5,15))
@@ -189,6 +241,7 @@ def face(p, m, reduced):
         cy = -9 + (1-h)*3
         # A single Bézier contour collapses into the closed eyelid.
         w = 14-3*h
+        if pout:w+=4
         depth = 16*h
         bend = -arch*max(0,1-h)
         shape = QPainterPath(QPointF(x-w,cy))
@@ -212,22 +265,32 @@ def face(p, m, reduced):
             p.save()
             p.setOpacity(brow)
             p.translate(x,-39)
-            p.rotate(side*(12 if smile<0 else -7))
-            stroke(p,curve(0,0,10,-3),ink,4.5)
+            p.rotate(-side*26 if pout else side*(12 if smile<0 else -7))
+            stroke(p,curve(0,0,14 if pout else 10,-1 if pout else -3),ink,4.5)
             p.restore()
-    if m.mode=="talk" and not reduced:
+    if m.lip is not None and not reduced:
+        opening=1+18*m.lip
+        width=11+6*m.lip
+    elif m.mode=="talk" and not reduced:
         opening *= 1+.7*sin(m.time*23)*cos(m.time*6)
     y = 18
-    mouth = curve(0,y,width,smile-opening*.42)
-    mouth.quadTo(0,y+2*(smile+opening*.67),-width,y)
-    stroke(p,mouth,"#bbffffff",9)
-    p.fillPath(mouth,QColor("#702f53"))
-    stroke(p,mouth,ink,5.5)
-    if opening>3:
-        p.save()
-        p.setClipPath(mouth,Qt.IntersectClip)
-        oval(p,0,y+smile+opening*.76,width*.8,opening*.61,"#ff91a4")
-        p.restore()
+    if pout and m.lip is None:
+        line=QPainterPath(QPointF(-14,15))
+        line.cubicTo(-14,26,-3,26,0,16)
+        line.cubicTo(3,26,14,26,14,15)
+        stroke(p,line,"#bbffffff",9)
+        stroke(p,line,ink,5)
+    else:
+        mouth = curve(0,y,width,smile-opening*.42)
+        mouth.quadTo(0,y+2*(smile+opening*.67),-width,y)
+        stroke(p,mouth,"#bbffffff",9)
+        p.fillPath(mouth,QColor("#702f53"))
+        stroke(p,mouth,ink,5.5)
+        if opening>3:
+            p.save()
+            p.setClipPath(mouth,Qt.IntersectClip)
+            oval(p,0,y+smile+opening*.76,width*.8,opening*.61,"#ff91a4")
+            p.restore()
     p.restore()
     if accent>.02:
         p.save()
@@ -263,6 +326,11 @@ def cat(p, m, colors, grad, wave, reduced):
     p.translate(72,55)
     if m.turn>=.5: p.setOpacity(0)
     p.rotate(0 if reduced else 9*sin(m.time*3)+m.lean)
+    if not reduced and m.mode=="pout53" and m.age<1.65:
+        u=m.age/1.65
+        p.rotate(42*sin(4*pi*u)*sin(pi*u)**.45)
+    if not reduced and m.mode=="tailplay":
+        p.rotate(38*sin(m.age*6)*pulse(m.age/3.4))
     tail = QPainterPath(QPointF(0,8))
     tail.cubicTo(34,27,75,-7,49,-33)
     tail.cubicTo(40,-43,31,-37,32,-30)
@@ -335,6 +403,9 @@ def cat(p, m, colors, grad, wave, reduced):
             p.drawLine(QPointF(side*88,12+i*11),QPointF(side*111,7+i*22))
         p.save()
         lift = 0 if reduced else m.pose[-1]*(10+7*sin(m.time*8+side))
+        if not reduced and m.mode=="tailplay" and side==1:
+            reach=pulse(m.age/3.4)*(.5+.5*cos(m.age*6))
+            p.translate(46*reach,-39*reach)
         if not reduced and m.mode=="wash" and side==-1:
             lift=83*pulse(m.age/3.2)**.35+11*sin(m.age*11)*pulse(m.age/3.2)
         if not reduced and m.mode=="stretch":
@@ -390,7 +461,7 @@ def cat(p, m, colors, grad, wave, reduced):
         oval(p,14,62,3,3,"white")
         p.restore()
         return
-    if m.outfit=="月夜小帽":
+    if m.outfit=="月夜小帽" and not getattr(m,"birthday",False):
         p.translate(-22,-83)
         p.rotate(-10)
         hat=QPainterPath(QPointF(-44,0))
@@ -434,6 +505,13 @@ def draw(p, m, scheme, reduced=False, custom=None, skin="cat"):
         k=pulse(m.age/2.6)
         p.translate(0,-10*k)
         p.scale(1-.035*k,1+.055*k)
+    if not reduced and m.mode in ("visit","nuzzle"):
+        u=pulse(m.age/DURATION[m.mode])
+        rub=sin(8*m.age) if m.mode=="nuzzle" else 0
+        p.translate(m.side*u*(19+6*rub),u*(-7+5*rub))
+        p.rotate(m.side*u*(10+5*rub))
+    if not reduced and m.mode=="firefly":
+        p.translate(15*sin(3*m.age),-9*abs(sin(3*m.age)))
     p.rotate(m.lean)
     p.scale(1+.007*wave+.48*m.squeeze, 1-.012*wave-m.squeeze)
     colors = THEMES.get(scheme,THEMES["蓝粉炫彩"])
@@ -446,6 +524,23 @@ def draw(p, m, scheme, reduced=False, custom=None, skin="cat"):
         p.translate(0,4*m.nap)
         p.scale(1-.23*sin(pi*m.turn),1)
         cat(p,m,colors,grad,wave,reduced)
+        if getattr(m,"birthday",False):
+            p.save()
+            p.translate(4,-86)
+            p.rotate(5)
+            edge="#624876"
+            cone=QPainterPath(QPointF(-31,0))
+            cone.lineTo(0,-58)
+            cone.lineTo(31,0)
+            cone.closeSubpath()
+            p.fillPath(cone,QColor("#ff94b7"))
+            stroke(p,cone,edge,4)
+            oval(p,0,-58,9,9,edge)
+            oval(p,0,-58,5.7,5.7,"#ffdf75")
+            oval(p,0,0,35,8,edge)
+            oval(p,0,0,31,4.6,"#fff0c5")
+            twinkle(p,0,-22,12,"#fff29a")
+            p.restore()
         if m.turn>=.5:
             p.restore()
             return
@@ -460,6 +555,13 @@ def draw(p, m, scheme, reduced=False, custom=None, skin="cat"):
                 thread.quadTo(0,off+8,14,off+2)
                 stroke(p,thread,"#ffe2dd",3)
             p.restore()
+        if m.mode=="firefly" and not reduced:
+            for i in (3,2,1,0):
+                x,y=light_pos(m.age-.045*i)
+                r=(10-2*i)*pulse(m.age/3.8)**.4
+                oval(p,x,y,2*r,2*r,"#55ffcd58")
+                oval(p,x,y,r,r,"#fff497")
+                oval(p,x,y,r*.55,r*.55,"#ffffff")
         if m.mode=="starwish" and not reduced:
             for i in range(7):
                 u=(m.age-i*.31)/1.65

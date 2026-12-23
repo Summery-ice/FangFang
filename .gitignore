@@ -25,3 +25,5 @@ memory*.json
 memory*.json.tmp
 *.log
 *.exe
+
+!Mochime.spec

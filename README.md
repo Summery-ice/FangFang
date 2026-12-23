@@ -1,12 +1,18 @@
-# 糯铃 Mochime 4.2 Preview
+# 糯铃 Mochime 5.0
 
 一只住在 Windows 桌面上的小猫。她会沿窗沿散步，追毛线球，偶尔洗洗脸，困了就窝在任务栏角落打盹。基础互动无需账号、麦克风或 API Key。
 
 ## 运行
 
-从 [Actions](https://github.com/Summery-ice/Mochime/actions) 中选择 4.2 对应的成功构建，下载并解压 `Mochime-exe`，在可写目录运行 `Mochime.exe`。下载构建产物需要登录 GitHub。[历史版本](https://github.com/Summery-ice/Mochime/releases) 请核对版本号。
+下载 [Mochime.exe](https://github.com/Summery-ice/Mochime/releases/download/v5.0.0/Mochime.exe)，放入可写文件夹，双击运行。适用于 Windows 10/11 x64。
 
-升级前请退出旧版。4.x 使用同目录的 `mochime4.json` 和 `memory4.json`，不自动迁移 2.0 的设置。
+升级前退出旧版，保留原文件夹内的 `mochime4.json` 和 `memory4.json`，用新版替换程序即可。
+
+## 5.0 新变化
+
+- **声音** · 内置 16 段本地音频，右键「声音与唤醒」可试听、调音量或关闭。日常语音在 23 点至次日 8 点静音。
+- **作息** · 清晨伸懒腰，午后打盹，睡着时偶尔做梦。她会记住常被拖去的角落。
+- **小秘密** · 沿头顶画半圆试试。右键「桌面生活」可设置生日，只需月日。还有一些彩蛋留给你发现。
 
 ## 和糯铃玩
 
@@ -24,6 +30,9 @@
 
 ## 聊天与隐私
 
+- 语音包由 Qwen3-TTS VoiceDesign 合成，播放无需模型或联网。聊天朗读和可选口令使用 Windows 语音组件，需相应语言和设备权限。麦克风默认关闭，唤醒仅当次有效。
+- 作息偏好、上次见面时间和可选生日保存在本机配置中。
+
 - 不填密钥时用本地短句回应。在偏好设置中配置兼容 Chat Completions 的接口后，聊天内容和上下文会发往所选服务商。
 - 「跨天记住聊天」默认关闭。开启后输入「记住我喜欢看星星」可保存笔记。「糯铃的记忆」可编辑最近 30 条笔记，清空对话会单独删除最近五轮记录。笔记会随联网聊天发送。
 - 配置中的 API Key 和已保存的记忆均为本地明文。不要分享配置文件、记忆文件或日志。
@@ -35,13 +44,14 @@ Windows + Python 3.12。移动和窗沿跟随在 `life.py`，主程序在 `pet.p
 ```powershell
 python -m pip install -r requirements.txt
 python -X utf8 -m unittest -v test_chat
+./buildvoice.ps1
 python pet.py
 ```
 
 打包命令与自动构建使用相同的资源。
 
 ```powershell
-python -m PyInstaller --noconfirm --onefile --windowed --name Mochime --icon assets/starcat.ico --add-data "assets/faces;assets/faces" --add-data "assets/shadow.png;assets" --add-data "assets/sprite_base.png;assets" pet.py
+python -m PyInstaller --noconfirm Mochime.spec
 Start-Process -FilePath .\dist\Mochime.exe -ArgumentList '--smoke-test' -Wait -PassThru
 ```
 

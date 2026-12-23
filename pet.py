@@ -9,7 +9,11 @@ import os
 import json
 import time
 import math
+from surprises import Secrets
+from PyQt5.QtWidgets import QInputDialog
+from daily import Day,greeting,draw_dream
 from life import Stroll
+from voice import Voice
 from motion import Motion, MOODS, THEMES, draw, DURATION
 from PyQt5.QtWidgets import QCheckBox
 from PyQt5.QtGui import QCursor
@@ -29,7 +33,7 @@ from PyQt5.QtWidgets import (QApplication, QWidget, QMenu, QSystemTrayIcon,
                              QLineEdit, QTextEdit, QPushButton, QSpinBox,
                              QLabel, QDialogButtonBox, QComboBox, QSlider)
 
-APP_NAME = "糯铃 Mochime 4.2 Preview"
+APP_NAME = "糯铃 Mochime 5.0 · 糯铃的小秘密"
 CONFIG_NAME = "mochime4.json"
 TICK_MS = 16
 HOLD_PRESS_MS = 650
@@ -288,6 +292,7 @@ class Bubble(QWidget):
         """完整/更新气泡内容。sub 传 None 沿用上一条。"""
         if sub is not None:
             self._sub = sub
+        self.automatic=False
         self._full = text or ""
 
         self.keep_t.stop()
@@ -380,7 +385,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
         self._cfg = cfg
-        self.setWindowTitle("糯铃 Mochime 4.2 Preview  ·  偏好设置")
+        self.setWindowTitle("糯铃 Mochime 5.0 · 糯铃的小秘密  ·  偏好设置")
         self.setMinimumWidth(622)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 18)
@@ -761,16 +766,23 @@ class PetWindow(QWidget):
         self._flush.timeout.connect(self._refresh_reply)
 
         # 右键菜单 & 托盘
+        self.secrets=Secrets()
+        self.day=Day(cfg,time.time(),time.localtime().tm_hour)
         self.walker = Stroll(self,time.perf_counter())
         self.menu = QMenu()
+        self.voice=Voice(self,res_base(),save_config)
         self.motion.outfit = self._cfg.get("outfit","星星发夹")
         play = self.menu.addMenu("桌面生活")
-        for key,title in (("roam","自由散步"),("leaps","自主跳跃"),("chase","偶尔追鼠标"),("snap","自动停靠窗沿和任务栏")):
+        for key,title in (("secrets53","糯铃的小秘密"),("daily52","糯铃的一天"),("dream52","睡觉时做梦"),("whims","偶尔耍点小心思"),("roam","自由散步"),("leaps","自主跳跃"),("chase","偶尔追鼠标"),("snap","自动停靠窗沿和任务栏")):
             item=play.addAction(title)
             item.setCheckable(True)
             item.setChecked(self._cfg.get(key,True))
             item.triggered.connect(lambda value,k=key:self.option(k,value))
+        play.addAction("设置生日（月·日）",self.birthday53)
         play.addSeparator()
+        ideas=play.addMenu("看看小心思")
+        for kind in ("visit","nuzzle","tailplay","daydream","firefly"):
+            ideas.addAction(MOODS[kind]).triggered.connect(lambda _,k=kind:self.preview_idea(k))
         play.addAction("出去走走",lambda:self.go(False))
         play.addAction("追毛线球",lambda:self.go(True))
         for command,title in (("window","跳到附近窗沿"),("bar","跳回任务栏"),("chase","追我的鼠标")):
@@ -844,8 +856,24 @@ class PetWindow(QWidget):
         log("桌宠就绪")
 
     # ---------------- 基础 ----------------
+    def birthday53(self):
+        from datetime import datetime
+        value,ok=QInputDialog.getText(self,"生日小惊喜","输入月-日，例如 05-21。仅保存在本机，留空可清除。",text=self._cfg.get("birthday53",""))
+        if not ok:return
+        try:
+            md=datetime.strptime("2000-"+value.strip(),"%Y-%m-%d").strftime("%m-%d") if value.strip() else ""
+        except ValueError:
+            self._notice("日期不对哦，请按月-日填写。")
+            return
+        self._cfg["birthday53"]=md
+        self.secrets.checked=0
+        if not save_config(self._cfg):self._notice("生日没有保存成功")
+
     def option(self,key,value):
         self._cfg[key]=value
+        if key=="daily52":
+            self.day.set_phase(time.localtime().tm_hour)
+            self.day.morning.clear()
         if not value:
             if key=="snap": self.walker.release()
             else:
@@ -872,6 +900,13 @@ class PetWindow(QWidget):
         self._set_state("idle")
         self.walker.stop()
         self.walker.command=command
+
+    def preview_idea(self,kind):
+        if self.remaining or self._cfg.get("reduce_motion") or self._pending or self.chat.isVisible(): return
+        self.walker.stop()
+        self.bubble.hide_bubble()
+        self.motion.side=1 if QCursor.pos().x()>=self.frameGeometry().center().x() else -1
+        self._set_state(kind)
 
     def go(self,ball):
         if self._cfg.get("reduce_motion") or self.remaining:
@@ -938,6 +973,12 @@ class PetWindow(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
+        cat_skin=not self._full_sprites and self._cfg.get("skin","cat")=="cat"
+        self.motion.birthday=(cat_skin and self.secrets.badge=="cake" and not self.remaining
+            and self._cfg.get("secrets53",True) and not self._cfg.get("reduce_motion"))
+        if self.motion.mode=="hide53":
+            k=min(1,self.motion.age/.75,(4.4-self.motion.age)/.75)
+            p.translate(0,self.height()*.49*k*k*(3-2*k))
         if self._full_sprites:
             p.drawPixmap(self.rect(), self._sprite(self._full_sprites))
         else:
@@ -945,6 +986,26 @@ class PetWindow(QWidget):
             p.scale(self.width()/320,self.height()/320)
             draw(p,self.motion,self._cfg["color_scheme"],self._cfg.get("reduce_motion",False),
                  self._sprite(self._faces), self._cfg.get("skin","cat"))
+        if self._cfg.get("secrets53",True) and not self.remaining and not self._cfg.get("reduce_motion"):
+            p.save()
+            p.resetTransform()
+            p.translate(self.width()/2,self.height()/2)
+            p.scale(self.width()/320,self.height()/320)
+            self.secrets.draw(p,self.motion,time.perf_counter(),cat_skin)
+            p.restore()
+        if self.day.dream and self.napping:
+            p.resetTransform()
+            p.translate(self.width()/2,self.height()/2)
+            p.scale(self.width()/320,self.height()/320)
+            draw_dream(p,self.day.dream,self.day.age)
+        if self.motion.mic:
+            p.resetTransform()
+            p.setPen(QPen(QColor("white"),2))
+            p.setBrush(QColor("#168863"))
+            p.drawEllipse(QPointF(self.width()-14,15),10,10)
+            p.drawLine(self.width()-14,12,self.width()-14,16)
+            p.drawLine(self.width()-18,14,self.width()-18,15)
+            p.drawLine(self.width()-10,14,self.width()-10,15)
         if getattr(self,"remaining",0):
             p.resetTransform()
             p.translate(self.width()/2,self.height()-13)
@@ -967,6 +1028,7 @@ class PetWindow(QWidget):
 
     def mood(self):
         if self.napping: return "sleep"
+        if self._cfg.get("whims",True) and time.perf_counter()<getattr(self,"hurt_until",0): return "oops"
         age=time.time()-self.since
         if self.feeling=="happy" and age<85: return "starwish"
         if self.feeling=="shy" and age<45: return "wash"
@@ -1043,7 +1105,7 @@ class PetWindow(QWidget):
         layout.addWidget(QLabel("长期笔记 · 每行一条，保留最近 30 条，每条 200 字" if self.remember.isChecked() else "跨天记忆已关闭 · 可在右键菜单开启"))
         notes = QTextEdit()
         notes.setPlainText(chr(10).join(self.notes))
-        notes.setPlaceholderText("例如：我喜欢看星星")
+        notes.setPlaceholderText("例如：我喜欢被叫作 ice")
         notes.setEnabled(self.remember.isChecked())
         layout.addWidget(notes)
         layout.addWidget(QLabel("最近五轮 · 右键「清空对话」可单独删除"))
@@ -1066,7 +1128,17 @@ class PetWindow(QWidget):
         return cfg
 
     def welcome(self):
-        if self._cfg.get("auto_chat_sec") and self.isVisible() and not self.chat.isVisible() and not self.bubble.isVisible() and not self._pending and not QApplication.activeModalWidget() and 8<=time.localtime().tm_hour<23:
+        if self._cfg.get("auto_chat_sec") and self.isVisible() and not self.chat.isVisible() and not self.bubble.isVisible() and not self._pending and not QApplication.activeModalWidget() and (self.day.phase=="dawn" or 8<=time.localtime().tm_hour<23):
+            if self.remaining or self._dragging or self._press_pos is not None or self.pokes or self.motion.action:return
+            self.voice.scene("welcome")
+            if self.day.phase!="normal":
+                action,line=greeting(self.day.gap,self.day.phase)
+                if not self._cfg.get("reduce_motion"):
+                    self._set_state(action)
+                    if self.day.phase=="dawn":
+                        self.day.morning=(["wash"] if action!="wash" else [])+["stretch"]
+                self._notice(line)
+                return
             self._set_state(self.mood())
             self._notice("回来啦，要接着上次聊吗？" if self.llm._hist else "我是糯铃。长按摸摸我，双击看我跳！")
 
@@ -1114,6 +1186,7 @@ class PetWindow(QWidget):
                 msg = "休息结束啦，准备好再开始下一轮吧。"
             else:
                 self.begin_session(300,True)
+                self.voice.scene("rest")
                 msg = "这一轮完成啦！起来走走，休息五分钟吧。"
             self._notice(msg)
             self.tray.showMessage(APP_NAME,msg)
@@ -1133,11 +1206,25 @@ class PetWindow(QWidget):
             if distance < 620:
                 gain = min(1,(620-distance)/160)/max(90,distance)
                 gaze = (delta.x()*gain*12,delta.y()*gain*9)
-        busy = self._pending or self._dragging or self.chat.isVisible() or self.bubble.isVisible() or self._press_pos is not None or QApplication.activeModalWidget() or QApplication.activePopupWidget()
+        busy = self._pending or self._dragging or self.chat.isVisible() or (self.bubble.isVisible() and not getattr(self.bubble,'automatic',False)) or self._press_pos is not None or QApplication.activeModalWidget() or QApplication.activePopupWidget()
+        day=self.day
+        if now>=day.next_check:
+            day.next_check=now+2
+            old=day.phase
+            day.set_phase(time.localtime().tm_hour)
+            if old=="night" and day.phase=="dawn" and not self.napping and not busy and not self.remaining:
+                day.morning=["wash","stretch","wave"]
+            if now>=day.next_save and self.isVisible() and day.phase!="normal":
+                day.next_save=now+300
+                self.mark_seen()
+        if self._dragging or self._press_pos is not None or self.remaining or self._cfg.get("reduce_motion"):
+            day.morning.clear()
+        if day.morning and not busy and not self.motion.action and not self.napping and not self.walker.route and not self.motion.walk:
+            self.motion.play(day.morning.pop(0))
         if busy:
             self.last_touch = now
             self.napping = False
-        elif now-self.last_touch>=90 and not self.motion.action and not self._cfg.get("reduce_motion"):
+        elif now-self.last_touch>=day.nap and not self.motion.action and not self._cfg.get("reduce_motion"):
             self.napping = True
         elif not self.walker.route and not self.motion.walk and now>=self.next_wave and not self.napping and not self.motion.action and not self._cfg.get("reduce_motion"):
             self.next_wave = now+self.motion.rng.uniform(120,280)
@@ -1151,12 +1238,17 @@ class PetWindow(QWidget):
                 self._set_state({"shy":"wink","happy":"happy","sleep":"sleep","think":"think"}.get(self.mood(),"curious"))
             self._hover_start = None
         task = "sleep" if self.napping and (not self.motion.action or self.motion.age+dt>=DURATION[self.motion.action]) else None
+        if (not busy and not self.napping and not self.motion.action and not self.remaining
+                and not self._cfg.get("reduce_motion") and now-self.last_touch>=day.nap-3.5):
+            task="drowsy"
         if self._dragging:
             task = "drag"
         elif self._pending:
             task = "talk" if self._acc else "think"
         near=self.frameGeometry().adjusted(-15,-15,15,15).contains(QCursor.pos())
-        self.walker.tick(now,dt,busy,near)
+        self.voice.tick()
+        self.secrets.tick(self,now,dt,busy,QCursor.pos()-self.frameGeometry().center())
+        self.walker.tick(now,dt,busy or abs(self.secrets.orbit)>.15 or self.bubble.isVisible() or self.voice.audio is not None,near)
         if self.motion.air:
             task="airborne"
             gaze=(0,-6)
@@ -1164,13 +1256,20 @@ class PetWindow(QWidget):
             gaze=(self.motion.walk*10,6 if self.motion.toy else 0)
             task="idle"
         self.motion.step(dt,self._cfg["flow_speed"],gaze,task,self._cfg.get("reduce_motion",False))
+        if self.motion.mode!=self._state and self._state!="peek" and self.motion.mode in ("sleep","starwish") and not self.chat.isVisible() and not self.bubble.isVisible():
+            self.voice.scene(self.motion.mode)
         self._state = self.motion.mode
+        prior=day.dream
+        day.dreams(now,self.napping and self.motion.mode=="sleep" and not busy and not self.remaining
+                   and self._cfg.get("dream52",True) and not self._cfg.get("reduce_motion"),self.motion.rng)
+        if not prior and day.dream and self._cfg.get("secrets53",True) and self.motion.rng.random()<.05:
+            day.dream="twin"
         self.update()
 
     def _set_state(self, st):
         if st=="sleep":
             self.napping = True
-            self.last_touch = time.perf_counter()-91
+            self.last_touch = time.perf_counter()-self.day.nap-1
         elif st!="peek":
             self.napping = False
             self.last_touch = time.perf_counter()
@@ -1179,6 +1278,8 @@ class PetWindow(QWidget):
         self.update()
 
     def enterEvent(self, event):
+        self.secrets.peek=0
+        if self.motion.action=="hide53":self.motion.play("wink")
         if self.napping or self.motion.mode=="sleep":
             self._hover_start = time.perf_counter() if time.perf_counter()>=self.peek_after else None
             self.napping = True
@@ -1187,6 +1288,8 @@ class PetWindow(QWidget):
         self.last_touch = self._hover_start
 
     def leaveEvent(self, event):
+        if self.napping and self._hover_start and time.perf_counter()-self._hover_start>.18:
+            self.secrets.peek=time.perf_counter()+.35
         self._hover_start = None
 
     def mousePressEvent(self, e):
@@ -1227,6 +1330,7 @@ class PetWindow(QWidget):
                 if not self._cfg.get("snap",True) or not self.walker.attach():
                     fit(self, self.frameGeometry())
                 self._place_chrome()
+                self.day.learn(self.frameGeometry().center(),self.walker.screen().geometry())
                 self._cfg["pos"] = [self.x(), self.y()]
                 save_config(self._cfg)
             if self._dragging or self._suppress_click:
@@ -1247,7 +1351,10 @@ class PetWindow(QWidget):
             self.chat.hide()
             self.bubble.hide_bubble()
             self.feel("shy")
+            self.hurt_until=now+32
+            self.walker.stop()
             self._set_state("sulk")
+            self.voice.scene("sulk")
         return True
 
     def finish_pokes(self):
@@ -1292,11 +1399,14 @@ class PetWindow(QWidget):
         self.bubble.hide_bubble()
         self.chat.hide()
         self._set_state("jump")
+        self.voice.scene("jump")
 
     def _play_shy(self):
+        self.hurt_until=0
         self.feel("shy")
         self.bubble.hide_bubble()
         self._set_state("shy")
+        self.voice.scene("shy")
 
     def _schedule_auto_chat(self):
         self._auto_timer.stop()
@@ -1348,19 +1458,19 @@ class PetWindow(QWidget):
     def _on_auto_chat(self):
         self._schedule_auto_chat()
         h = time.localtime().tm_hour
-        if (self.walker.route or self.motion.walk or (self.napping and time.perf_counter()-self.last_touch<600) or self.motion.action or not self._cfg.get("auto_chat_sec") or self.remaining or not 8<=h<23 or self._pending
+        # Leave time for the last bubble to clear before the bedtime walk.
+        if self.napping or time.perf_counter()-self.last_touch>=self.day.nap-28:return
+        if (self.walker.route or self.motion.walk or self.motion.action or not self._cfg.get("auto_chat_sec") or self.remaining or not 8<=h<23 or self._pending
                 or not self.isVisible() or self.chat.isVisible() or self.bubble.isVisible()
                 or self._dragging or QApplication.activeModalWidget() or QApplication.activePopupWidget()):
             return
-        self.napping = False
-        self.last_touch = time.perf_counter()
         self.quiet_turn = not self.quiet_turn
         if self.quiet_turn:
-            self.companion()
+            self.companion(automatic=True)
         elif not self._cfg.get("reduce_motion"):
-            self._set_state("wink" if self.mood()=="curious" else self.mood())
+            self.motion.play("wink" if self.mood()=="curious" else self.mood())
 
-    def companion(self):
+    def companion(self,automatic=False):
         import random
         mood = self.mood()
         lines = {"starwish":["刚捡到一颗星，分你一半！","今天这份开心，我先收好啦。"],
@@ -1375,8 +1485,10 @@ class PetWindow(QWidget):
         if self.notes and mood=="curious" and self.chat.isVisible():
             choices = ["小本子上写着："+self.notes[-1][:32]+"。还想接着聊吗？"] + choices
         self.last_line = random.choice([x for x in choices if x!=self.last_line])
-        self._set_state(mood)
+        if automatic:self.motion.play(mood)
+        else:self._set_state(mood)
         self.bubble.show_bubble(self.last_line,self.frameGeometry(),keep_ms=5500)
+        self.bubble.automatic=automatic
 
     def _on_chat(self, text):
         if self._pending or self.llm._busy:
@@ -1400,6 +1512,7 @@ class PetWindow(QWidget):
         if not self._cfg.get("api_key"):
             self.chat.edit.clear()
             self.companion()
+            self.voice.say(self.last_line)
             self.llm._hist = (self.llm._hist + [dict(role='user',content=text),dict(role='assistant',content=self.last_line)])[-10:]
             self.save_memory()
             return
@@ -1426,6 +1539,7 @@ class PetWindow(QWidget):
         self._set_pending(False)
         if self.isVisible() and resp:
             self._set_state("talk")
+            self.voice.say(resp)
             self.bubble.show_bubble(resp, self.frameGeometry(), sub=self._draft,
                                     keep_ms=min(30000, max(8000, len(resp)*140)))
             self._place_chrome()
@@ -1453,8 +1567,15 @@ class PetWindow(QWidget):
             self.bubble._place(r)
 
     # ---------------- 菜单 ----------------
+    def mark_seen(self):
+        if self._cfg.get("daily52",True):
+            self._cfg["seen52"]=time.time()
+            save_config(self._cfg)
+
     def toggle_visible(self):
         if self.isVisible():
+            self.mark_seen()
+            self.voice.disable()
             self.walker.tracker.stop()
             self.timer.stop()
             self._auto_timer.stop()
@@ -1468,6 +1589,12 @@ class PetWindow(QWidget):
                 self.walker.follow()
                 if self.walker.anchor: self.walker.tracker.start()
             self.show()
+            self.day.gap=time.time()-self._cfg.get("seen52",time.time())
+            if self.day.gap>=14400:
+                self.napping=False
+                self.last_touch=time.perf_counter()
+                self.motion.play(None)
+                QTimer.singleShot(1500,self.welcome)
             self._last_frame = time.perf_counter()
             self.timer.start(self._interval())
             self._schedule_auto_chat()
@@ -1516,6 +1643,8 @@ class PetWindow(QWidget):
         save_config(self._cfg)
 
     def quit_app(self):
+        if self.isVisible():self.mark_seen()
+        self.voice.disable()
         self._cfg["pos"] = [self.x(), self.y()]
         save_config(self._cfg)
         self.walker.release()

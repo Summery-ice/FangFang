@@ -158,7 +158,7 @@ class WindowTests(unittest.TestCase):
 
     def test_rest_and_pokes(self):
         w = self.w
-        w.last_touch -= 95
+        w.last_touch -= w.day.nap + 5
         w._tick()
         self.assertEqual(w.motion.mode, "sleep")
         self.assertEqual([w.poke() for _ in range(4)], [False, False, False, True])
